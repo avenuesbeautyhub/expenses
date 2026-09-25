@@ -578,7 +578,7 @@ const DebtModal: React.FC<{
               >
                 <option value="borrow">Borrow (you owe someone)</option>
                 <option value="lend">Lend (someone owes you)</option>
-                <option value="return">Return (repayment)</option>
+                <option value="return">Repayment</option>
               </select>
             </div>
             <div>
