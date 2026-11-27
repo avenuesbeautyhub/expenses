@@ -1,123 +1,178 @@
-import React, { useState, useEffect } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { authAPI } from '../services/api';
-import { Lock, CheckCircle } from 'lucide-react';
+import { AuthShell } from '../components/auth/AuthShell';
+import { Alert } from '../components/ui/Alert';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Field';
+import { getApiErrorMessage } from '../utils/errors';
 
 const ResetPassword: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const token = searchParams.get('token');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [message, setMessage] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [confirmError, setConfirmError] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
-  const token = searchParams.get('token');
 
   useEffect(() => {
-    if (!token) {
-      setMessage('Invalid or missing reset token');
-    }
-  }, [token]);
+    if (!success) return;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (newPassword !== confirmPassword) {
-      setMessage('Passwords do not match');
+    const timer = window.setTimeout(() => navigate('/login', { replace: true }), 3000);
+    return () => window.clearTimeout(timer);
+  }, [success, navigate]);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setFormError('');
+    setConfirmError('');
+
+    if (!token) {
+      setFormError('This reset link is missing its token. Request a new link to continue.');
       return;
     }
 
-    if (!token) {
-      setMessage('Invalid reset token');
+    if (newPassword !== confirmPassword) {
+      setConfirmError('Passwords do not match.');
       return;
     }
 
     setLoading(true);
-    setMessage('');
+
     try {
       await authAPI.resetPassword({ token, newPassword });
-      setMessage('Password reset successfully');
       setSuccess(true);
-      setTimeout(() => navigate('/login'), 2000);
-    } catch (error: any) {
-      setMessage(error.response?.data?.message || 'Failed to reset password');
+    } catch (err) {
+      setFormError(getApiErrorMessage(err, 'Unable to reset your password. Please try again.'));
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 px-4">
-      <div className="max-w-md w-full">
-        <div className="card">
-          <div className="text-center mb-8">
-            {success ? (
-              <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
-                <CheckCircle className="w-8 h-8 text-green-600" />
-              </div>
-            ) : (
-              <div className="inline-flex items-center justify-center w-16 h-16 bg-primary-100 rounded-full mb-4">
-                <Lock className="w-8 h-8 text-primary-600" />
-              </div>
-            )}
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
-              {success ? 'Password Reset' : 'Reset Password'}
-            </h1>
-            <p className="mt-2 text-gray-600 dark:text-gray-400">
-              {success
-                ? 'Redirecting to login...'
-                : 'Enter your new password'}
-            </p>
-          </div>
+  const passwordToggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword((current) => !current)}
+      aria-label={showPassword ? 'Hide password' : 'Show password'}
+      aria-pressed={showPassword}
+      className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
+    >
+      {showPassword ? (
+        <EyeOff aria-hidden="true" className="h-4 w-4" />
+      ) : (
+        <Eye aria-hidden="true" className="h-4 w-4" />
+      )}
+    </button>
+  );
 
-          {message && (
-            <div
-              className={`mb-4 p-3 rounded ${
-                success
-                  ? 'bg-green-100 text-green-700 border border-green-400'
-                  : 'bg-red-100 text-red-700 border border-red-400'
-              }`}
-            >
-              {message}
-            </div>
-          )}
-
-          {!success && (
-            <form onSubmit={handleSubmit}>
-              <div className="mb-4">
-                <label className="label">New Password</label>
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="input"
-                  required
-                  minLength={6}
-                  placeholder="Enter new password"
-                />
-              </div>
-
-              <div className="mb-6">
-                <label className="label">Confirm New Password</label>
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="input"
-                  required
-                  minLength={6}
-                  placeholder="Confirm new password"
-                />
-              </div>
-
-              <button type="submit" className="btn btn-primary w-full" disabled={loading}>
-                {loading ? 'Resetting...' : 'Reset Password'}
-              </button>
-            </form>
-          )}
+  if (success) {
+    return (
+      <AuthShell
+        eyebrow="All set"
+        title="Password updated"
+        description="Your new password is ready. You can sign in with it now."
+      >
+        <div className="text-center">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-success-soft text-success">
+            <CheckCircle2 aria-hidden="true" className="h-6 w-6" />
+          </span>
+          <h2 className="mt-4 text-xl font-semibold text-ink">You are good to go</h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            Redirecting you to the sign-in page…
+          </p>
+          <Button className="mt-5 w-full" size="lg" onClick={() => navigate('/login', { replace: true })}>
+            Go to sign in
+          </Button>
         </div>
-      </div>
-    </div>
+      </AuthShell>
+    );
+  }
+
+  if (!token) {
+    return (
+      <AuthShell
+        eyebrow="Password help"
+        title="This reset link is incomplete"
+        description="The link is missing its reset token, so there is nothing to verify."
+        footer={
+          <p>
+            <Link to="/login" className="link">
+              Back to sign in
+            </Link>
+          </p>
+        }
+      >
+        <Alert tone="error" title="Request a new link">
+          Reset links include a token that may have been removed when the address was copied.
+        </Alert>
+        <Link to="/forgot-password" className="btn btn-primary mt-4 w-full">
+          <KeyRound aria-hidden="true" className="h-4 w-4" />
+          Request a new reset link
+        </Link>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell
+      eyebrow="Password help"
+      title="Choose a new password"
+      description="Use at least 6 characters. You will sign in with the new password from now on."
+      footer={
+        <p>
+          <Link to="/login" className="link">
+            Back to sign in
+          </Link>
+        </p>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {formError && <Alert tone="error">{formError}</Alert>}
+
+        <Input
+          label="New password"
+          type={showPassword ? 'text' : 'password'}
+          value={newPassword}
+          onChange={(event) => {
+            setNewPassword(event.target.value);
+            if (confirmError) setConfirmError('');
+          }}
+          placeholder="At least 6 characters"
+          autoComplete="new-password"
+          autoFocus
+          required
+          minLength={6}
+          disabled={loading}
+          trailing={passwordToggle}
+        />
+
+        <Input
+          label="Confirm new password"
+          type={showPassword ? 'text' : 'password'}
+          value={confirmPassword}
+          onChange={(event) => {
+            setConfirmPassword(event.target.value);
+            if (confirmError) setConfirmError('');
+          }}
+          placeholder="Repeat your new password"
+          autoComplete="new-password"
+          required
+          minLength={6}
+          error={confirmError}
+          disabled={loading}
+          trailing={passwordToggle}
+        />
+
+        <Button type="submit" size="lg" loading={loading} className="w-full">
+          Reset password
+        </Button>
+      </form>
+    </AuthShell>
   );
 };
 

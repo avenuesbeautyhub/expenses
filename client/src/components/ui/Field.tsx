@@ -57,11 +57,14 @@ const describedBy = (id: string, error?: string, hint?: string): string | undefi
   return undefined;
 };
 
-export type InputProps = React.InputHTMLAttributes<HTMLInputElement> & FieldExtras;
+export type InputProps = React.InputHTMLAttributes<HTMLInputElement> &
+  FieldExtras & {
+    trailing?: React.ReactNode;
+  };
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   (
-    { label, error, hint, containerClassName, className, id, required, ...props },
+    { label, error, hint, containerClassName, className, id, required, trailing, ...props },
     ref
   ) => {
     const generatedId = useId();
@@ -70,15 +73,20 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className={containerClassName}>
         <FieldLabel htmlFor={inputId} label={label} required={required} />
-        <input
-          ref={ref}
-          id={inputId}
-          required={required}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy(inputId, error, hint)}
-          className={cn('input', error && 'input-error', className)}
-          {...props}
-        />
+        <div className="relative">
+          <input
+            ref={ref}
+            id={inputId}
+            required={required}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={describedBy(inputId, error, hint)}
+            className={cn('input', trailing && 'pr-11', error && 'input-error', className)}
+            {...props}
+          />
+          {trailing && (
+            <span className="absolute inset-y-0 right-1.5 flex items-center">{trailing}</span>
+          )}
+        </div>
         <FieldMessages id={inputId} error={error} hint={hint} />
       </div>
     );
