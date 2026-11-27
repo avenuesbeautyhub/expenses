@@ -27,6 +27,7 @@ import Settings from './pages/Settings';
 import Debts from './pages/Debts';
 import Insights from './pages/Insights';
 import SavingsGoals from './pages/SavingsGoals';
+import Landing from './pages/Landing';
 
 const ScrollToTop: React.FC = () => {
   const { pathname } = useLocation();
@@ -61,6 +62,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => (
       Skip to content
     </a>
     <Sidebar />
+    <BackendStatusIndicator />
     <main
       id="main-content"
       tabIndex={-1}
@@ -73,25 +75,33 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
+const HomeRoute: React.FC = () => {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <PageLoader fullScreen label="Restoring your session…" />;
+  }
+
+  if (!user) {
+    return <Landing />;
+  }
+
+  return (
+    <Layout>
+      <Dashboard />
+    </Layout>
+  );
+};
+
 const AppRoutes: React.FC = () => (
   <>
     <ScrollToTop />
-    <BackendStatusIndicator />
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
-      <Route
-        path="/"
-        element={
-          <ProtectedRoute>
-            <Layout>
-              <Dashboard />
-            </Layout>
-          </ProtectedRoute>
-        }
-      />
+      <Route path="/" element={<HomeRoute />} />
       <Route
         path="/expenses"
         element={
