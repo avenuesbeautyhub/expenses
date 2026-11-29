@@ -1,231 +1,349 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  Lightbulb,
+  PiggyBank,
+  PieChart as PieChartIcon,
+  RefreshCw,
+  Sparkles,
+  Target,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import { insightsAPI } from '../services/api';
-import { Lightbulb, AlertTriangle, TrendingUp, DollarSign, PiggyBank, Target } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getCurrencySymbol } from '../utils/currency';
+import { useTheme } from '../context/ThemeContext';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Button } from '../components/ui/Button';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { Badge } from '../components/ui/Badge';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Alert } from '../components/ui/Alert';
+import { ProgressBar } from '../components/ui/ProgressBar';
+import {
+  formatCurrency,
+  formatPercent,
+  getErrorMessage,
+} from '../utils/format';
+
+type InsightsPeriod = 'month' | 'year' | 'all';
+
+interface InsightsWarning {
+  message: string;
+  severity?: 'high' | 'medium' | 'low';
+}
+
+interface InsightsMessage {
+  message: string;
+}
+
+interface InsightsData {
+  summary: {
+    totalExpense: number;
+    totalIncome: number;
+    savingsRate: number;
+    budgetCount: number;
+  };
+  insights: InsightsMessage[];
+  warnings: InsightsWarning[];
+  recommendations: InsightsMessage[];
+  categoryBreakdown: Record<string, number>;
+  topCategories: Array<[string, number]>;
+}
+
+const PERIOD_OPTIONS = [
+  { value: 'month', label: 'This month' },
+  { value: 'year', label: 'This year' },
+  { value: 'all', label: 'All time' },
+] as const;
+
+const METRIC_TONES = {
+  primary: 'bg-primary-soft text-primary-strong',
+  success: 'bg-success-soft text-success',
+  danger: 'bg-danger-soft text-danger',
+  accent: 'bg-accent-soft text-accent',
+} as const;
+
+const SummaryCard: React.FC<{
+  label: string;
+  value: string;
+  icon: React.ElementType;
+  tone: keyof typeof METRIC_TONES;
+}> = ({ label, value, icon: Icon, tone }) => (
+  <div className="card">
+    <div className="flex items-center gap-3">
+      <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${METRIC_TONES[tone]}`}>
+        <Icon aria-hidden="true" className="h-5 w-5" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted">{label}</p>
+        <p className="numeric mt-1 text-xl font-semibold tracking-tight text-ink">{value}</p>
+      </div>
+    </div>
+  </div>
+);
 
 const Insights: React.FC = () => {
   const { user } = useAuth();
-  const [data, setData] = useState<any>(null);
+  const { resolvedTheme } = useTheme();
+  const currency = user?.currency || 'USD';
+
+  const [data, setData] = useState<InsightsData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState<'month' | 'year' | 'all'>('month');
-  const currencySymbol = getCurrencySymbol(user?.currency || 'USD');
+  const [error, setError] = useState('');
+  const [period, setPeriod] = useState<InsightsPeriod>('month');
+  const requestRef = useRef(0);
+
+  const isDark = resolvedTheme === 'dark';
+  const chartColors = isDark
+    ? ['#E08279', '#C08AA4', '#D97A7E', '#D9A45E', '#7FBE9F', '#B39BAA']
+    : ['#D26861', '#6A354B', '#923A3E', '#B07A36', '#38745A', '#7C5C74'];
+
+  const loadInsights = useCallback(async () => {
+    const requestId = ++requestRef.current;
+    setLoading(true);
+    setError('');
+
+    try {
+      const response = await insightsAPI.getInsights({ period });
+      if (requestId !== requestRef.current) return;
+      setData(response.data);
+    } catch (loadError) {
+      if (requestId !== requestRef.current) return;
+      setError(getErrorMessage(loadError, 'Unable to load insights. Please try again.'));
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
+  }, [period]);
 
   useEffect(() => {
     loadInsights();
-  }, [period]);
+  }, [loadInsights]);
 
-  const loadInsights = async () => {
-    try {
-      const response = await insightsAPI.getInsights({ period });
-      setData(response.data);
-    } catch (error) {
-      console.error('Failed to load insights:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading) {
+  const hasContent = useMemo(() => {
+    if (!data) return false;
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-      </div>
+      data.summary.totalExpense > 0 ||
+      data.summary.totalIncome > 0 ||
+      (data.warnings?.length ?? 0) > 0 ||
+      (data.insights?.length ?? 0) > 0 ||
+      (data.recommendations?.length ?? 0) > 0 ||
+      (data.topCategories?.length ?? 0) > 0
     );
-  }
+  }, [data]);
 
-  if (!data) return null;
+  const categoryTotal = useMemo(
+    () =>
+      data?.topCategories?.reduce((sum, [, amount]) => sum + amount, 0) ??
+      data?.summary.totalExpense ??
+      0,
+    [data]
+  );
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Financial Insights</h1>
-        <div className="flex gap-2">
-          <button
-            onClick={() => setPeriod('month')}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              period === 'month'
-                ? 'bg-primary-600 text-white'
-                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
-            }`}
-          >
-            Monthly
-          </button>
-          <button
-            onClick={() => setPeriod('year')}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              period === 'year'
-                ? 'bg-primary-600 text-white'
-                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
-            }`}
-          >
-            Yearly
-          </button>
-          <button
-            onClick={() => setPeriod('all')}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              period === 'all'
-                ? 'bg-primary-600 text-white'
-                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'
-            }`}
-          >
-            All Time
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Analysis"
+        title="Insights"
+        description="Automated observations about your spending, generated from your records."
+        actions={
+          <SegmentedControl
+            ariaLabel="Insights period"
+            options={PERIOD_OPTIONS}
+            value={period}
+            onChange={setPeriod}
+            size="sm"
+          />
+        }
+      />
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="card">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-blue-100 rounded-full">
-              <DollarSign className="text-blue-600" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Total Expenses</p>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                {currencySymbol}{data.summary.totalExpense.toLocaleString()}
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="card">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-green-100 rounded-full">
-              <TrendingUp className="text-green-600" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Total Income</p>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                {currencySymbol}{data.summary.totalIncome.toLocaleString()}
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="card">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-purple-100 rounded-full">
-              <PiggyBank className="text-purple-600" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Savings Rate</p>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                {data.summary.savingsRate.toFixed(1)}%
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="card">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-orange-100 rounded-full">
-              <Target className="text-orange-600" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Active Budgets</p>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                {data.summary.budgetCount}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Warnings */}
-      {data.warnings && data.warnings.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <AlertTriangle className="text-orange-600" size={24} />
-            Warnings
-          </h2>
-          {data.warnings.map((warning: any, index: number) => (
-            <div
-              key={index}
-              className={`p-4 rounded-lg border ${
-                warning.severity === 'high'
-                  ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-                  : 'bg-orange-50 dark:bg-orange-900/20 border-orange-200 dark:border-orange-800'
-              }`}
-            >
-              <p className="text-gray-900 dark:text-white">{warning.message}</p>
+      {loading && !data ? (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
+          {[0, 1, 2, 3].map((item) => (
+            <div key={item} className="card">
+              <div className="skeleton h-11 w-11 rounded-xl" />
+              <div className="skeleton mt-3 h-3 w-24" />
+              <div className="skeleton mt-2 h-6 w-28" />
             </div>
           ))}
         </div>
-      )}
+      ) : error ? (
+        <Alert tone="error" title="Could not load insights">
+          <p>{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={loadInsights}>
+            Try again
+          </Button>
+        </Alert>
+      ) : data ? (
+        <>
+          {loading && (
+            <p className="flex items-center justify-center gap-2 text-xs text-muted">
+              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              Updating insights…
+            </p>
+          )}
 
-      {/* Insights */}
-      {data.insights && data.insights.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <Lightbulb className="text-yellow-600" size={24} />
-            Insights
-          </h2>
-          {data.insights.map((insight: any, index: number) => (
-            <div key={index} className="card bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800">
-              <p className="text-gray-900 dark:text-white">{insight.message}</p>
-            </div>
-          ))}
-        </div>
-      )}
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Insight summary">
+            <SummaryCard
+              label="Total expenses"
+              value={formatCurrency(data.summary.totalExpense, currency)}
+              icon={Wallet}
+              tone="danger"
+            />
+            <SummaryCard
+              label="Total income"
+              value={formatCurrency(data.summary.totalIncome, currency)}
+              icon={TrendingUp}
+              tone="success"
+            />
+            <SummaryCard
+              label="Savings rate"
+              value={formatPercent(data.summary.savingsRate, 1)}
+              icon={PiggyBank}
+              tone="primary"
+            />
+            <SummaryCard
+              label="Active budgets"
+              value={String(data.summary.budgetCount)}
+              icon={Target}
+              tone="accent"
+            />
+          </section>
 
-      {/* Recommendations */}
-      {data.recommendations && data.recommendations.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-xl font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-            <TrendingUp className="text-green-600" size={24} />
-            Recommendations
-          </h2>
-          {data.recommendations.map((recommendation: any, index: number) => (
-            <div key={index} className="card bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800">
-              <p className="text-gray-900 dark:text-white">{recommendation.message}</p>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Top Spending Categories */}
-      {data.topCategories && data.topCategories.length > 0 && (
-        <div className="card">
-          <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Top Spending Categories</h2>
-          <div className="space-y-4">
-            {data.topCategories.map(([category, amount]: [string, number], index: number) => {
-              const percentage = (amount / data.summary.totalExpense) * 100;
-              return (
-                <div key={index}>
-                  <div className="flex justify-between mb-2">
-                    <span className="text-gray-900 dark:text-white font-medium">{category}</span>
-                    <span className="text-gray-900 dark:text-white">
-                      {currencySymbol}{amount.toLocaleString()} ({percentage.toFixed(1)}%)
-                    </span>
+          {!hasContent ? (
+            <section className="card p-4 sm:p-6">
+              <EmptyState
+                icon={Sparkles}
+                title="No insights for this period yet"
+                description="As you record expenses, income and budgets, observations and recommendations will appear here."
+              />
+            </section>
+          ) : (
+            <>
+              {data.warnings && data.warnings.length > 0 && (
+                <section aria-label="Warnings">
+                  <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-ink">
+                    <AlertTriangle aria-hidden="true" className="h-4 w-4 text-warning" />
+                    Warnings
+                  </h2>
+                  <div className="space-y-2">
+                    {data.warnings.map((warning, index) => (
+                      <Alert
+                        key={index}
+                        tone={warning.severity === 'high' ? 'error' : 'warning'}
+                      >
+                        {warning.message}
+                      </Alert>
+                    ))}
                   </div>
-                  <div className="w-full bg-gray-200 rounded-full h-2.5 dark:bg-gray-700">
-                    <div
-                      className="bg-primary-600 h-2.5 rounded-full"
-                      style={{ width: `${percentage}%` }}
-                    ></div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                </section>
+              )}
 
-      {/* Category Breakdown */}
-      {data.categoryBreakdown && Object.keys(data.categoryBreakdown).length > 0 && (
-        <div className="card">
-          <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Category Breakdown</h2>
-          <div className="space-y-3">
-            {Object.entries(data.categoryBreakdown).map(([category, amount]) => (
-              <div key={category} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                <span className="text-gray-900 dark:text-white">{category}</span>
-                <span className="font-semibold text-gray-900 dark:text-white">
-                  {currencySymbol}{Number(amount).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+              {data.insights && data.insights.length > 0 && (
+                <section aria-label="Insights">
+                  <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-ink">
+                    <Lightbulb aria-hidden="true" className="h-4 w-4 text-primary" />
+                    Insights
+                  </h2>
+                  <div className="space-y-2">
+                    {data.insights.map((insight, index) => (
+                      <Alert key={index} tone="info">
+                        {insight.message}
+                      </Alert>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {data.recommendations && data.recommendations.length > 0 && (
+                <section aria-label="Recommendations">
+                  <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-ink">
+                    <CalendarCheck aria-hidden="true" className="h-4 w-4 text-success" />
+                    Recommendations
+                  </h2>
+                  <div className="space-y-2">
+                    {data.recommendations.map((recommendation, index) => (
+                      <Alert key={index} tone="success">
+                        {recommendation.message}
+                      </Alert>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {data.topCategories && data.topCategories.length > 0 && (
+                <section className="card p-5" aria-label="Top spending categories">
+                  <h2 className="text-base font-semibold text-ink">Top spending categories</h2>
+                  <ul className="mt-5 space-y-4">
+                    {data.topCategories.map(([category, amount], index) => {
+                      const share =
+                        categoryTotal > 0 ? (amount / categoryTotal) * 100 : 0;
+                      const maxAmount = data.topCategories[0]?.[1] || 1;
+                      return (
+                        <li key={category}>
+                          <div className="flex items-baseline justify-between gap-3 text-sm">
+                            <span className="flex min-w-0 items-center gap-2 font-medium text-ink">
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: chartColors[index % chartColors.length] }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{category}</span>
+                            </span>
+                            <span className="numeric shrink-0 font-semibold text-ink">
+                              {formatCurrency(amount, currency)}
+                              <span className="ml-2 text-xs font-normal text-muted">
+                                {formatPercent(share, 0)}
+                              </span>
+                            </span>
+                          </div>
+                          <ProgressBar
+                            className="mt-1.5"
+                            value={amount}
+                            max={maxAmount}
+                            tone="primary"
+                            size="sm"
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+
+              {data.categoryBreakdown && Object.keys(data.categoryBreakdown).length > 0 && (
+                <section className="card p-5" aria-label="Category breakdown">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-base font-semibold text-ink">Category breakdown</h2>
+                    <Badge tone="neutral">
+                      {Object.keys(data.categoryBreakdown).length} categories
+                    </Badge>
+                  </div>
+                  <ul className="mt-4 divide-y divide-line">
+                    {Object.entries(data.categoryBreakdown)
+                      .sort(([, a], [, b]) => Number(b) - Number(a))
+                      .map(([category, amount]) => (
+                        <li
+                          key={category}
+                          className="flex items-center justify-between gap-3 py-2.5"
+                        >
+                          <span className="flex items-center gap-2.5 text-sm font-medium text-ink">
+                            <PieChartIcon aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
+                            {category}
+                          </span>
+                          <span className="numeric text-sm font-semibold text-ink">
+                            {formatCurrency(Number(amount), currency)}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </section>
+              )}
+            </>
+          )}
+        </>
+      ) : null}
     </div>
   );
 };

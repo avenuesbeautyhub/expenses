@@ -1,735 +1,1449 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  CalendarClock,
+  Download,
+  Edit3,
+  Eye,
+  FileJson,
+  FileText,
+  CircleDollarSign,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SearchX,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { debtAPI } from '../services/api';
 import { Debt } from '../types';
-import { Plus, Edit2, Trash2, Search, ArrowDownCircle, ArrowUpCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getCurrencySymbol } from '../utils/currency';
+import { useToast } from '../context/ToastContext';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Button } from '../components/ui/Button';
+import { Input, Select, Textarea } from '../components/ui/Field';
+import { Badge } from '../components/ui/Badge';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Alert } from '../components/ui/Alert';
+import { Pagination } from '../components/ui/Pagination';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { Tooltip } from '../components/ui/Tooltip';
 import Modal from '../components/Modal';
+import {
+  computePersonSummary,
+  debtKind,
+  DEBT_KIND_LABELS,
+  DEBT_STATUS_LABELS,
+  debtRepaid,
+  debtRemaining,
+  PersonDebtSummary,
+} from '../utils/debts';
+import {
+  downloadDebtJson,
+  downloadDebtPdf,
+  fetchAllDebts,
+} from '../utils/debtExport';
+import {
+  formatCurrency,
+  formatDate,
+  getErrorMessage,
+  toDateInputValue,
+  todayInputValue,
+} from '../utils/format';
 
-const DEBT_TYPES = ['borrow', 'lend', 'return'] as const;
-const DEBT_STATUSES = ['pending', 'partially_returned', 'returned'] as const;
+type SortValue = 'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc' | 'dueDate-asc';
 
-const Debts: React.FC = () => {
-  const { user } = useAuth();
-  const [debts, setDebts] = useState<Debt[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [showReturnModal, setShowReturnModal] = useState(false);
-  const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
-  const [returningDebt, setReturningDebt] = useState<Debt | null>(null);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterType, setFilterType] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [summaryFilter, setSummaryFilter] = useState('all');
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, pages: 0 });
-  const currencySymbol = getCurrencySymbol(user?.currency || 'USD');
+interface DebtFilters {
+  search: string;
+  type: string;
+  status: string;
+  sort: SortValue;
+}
+
+const PAGE_SIZE = 20;
+
+const DEBT_TYPES = [
+  { value: 'borrow', label: 'Borrowed' },
+  { value: 'lend', label: 'Lent' },
+  { value: 'return', label: 'Repayment' },
+] as const;
+
+const DEBT_STATUSES = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'partially_returned', label: 'Partially returned' },
+  { value: 'returned', label: 'Returned' },
+] as const;
+
+const DEFAULT_FILTERS: DebtFilters = {
+  search: '',
+  type: '',
+  status: '',
+  sort: 'date-desc',
+};
+
+const SORT_OPTIONS: Array<{ value: SortValue; label: string }> = [
+  { value: 'date-desc', label: 'Newest first' },
+  { value: 'date-asc', label: 'Oldest first' },
+  { value: 'amount-desc', label: 'Highest amount' },
+  { value: 'amount-asc', label: 'Lowest amount' },
+  { value: 'dueDate-asc', label: 'Soonest due' },
+];
+
+const FilterChip: React.FC<{ label: string; onRemove: () => void }> = ({ label, onRemove }) => (
+  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-1 text-xs font-medium text-ink">
+    {label}
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={`Remove filter ${label}`}
+      className="rounded-full p-0.5 text-muted transition-colors hover:bg-surface hover:text-ink"
+    >
+      <X aria-hidden="true" className="h-3 w-3" />
+    </button>
+  </span>
+);
+
+const ListSkeleton: React.FC = () => (
+  <div aria-hidden="true" className="divide-y divide-line">
+    {[0, 1, 2, 3, 4, 5].map((item) => (
+      <div key={item} className="flex items-center gap-4 px-4 py-4 sm:px-6">
+        <div className="skeleton h-9 w-9 shrink-0 rounded-xl" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="skeleton h-3.5 w-1/3" />
+          <div className="skeleton h-3 w-1/4" />
+        </div>
+        <div className="skeleton h-4 w-20" />
+      </div>
+    ))}
+  </div>
+);
+
+const kindBadgeTone = (debt: Debt): 'danger' | 'primary' | 'success' => {
+  const kind = debtKind(debt);
+  if (kind === 'borrow') return 'danger';
+  if (kind === 'lend') return 'primary';
+  return 'success';
+};
+
+const statusBadgeTone = (status: Debt['status']): 'warning' | 'primary' | 'success' => {
+  if (status === 'pending') return 'warning';
+  if (status === 'partially_returned') return 'primary';
+  return 'success';
+};
+
+const KindIcon: React.FC<{ debt: Debt; className?: string }> = ({ debt, className }) => {
+  const kind = debtKind(debt);
+  const cls = className ?? 'h-4 w-4';
+  if (kind === 'borrow') return <ArrowDownLeft aria-hidden="true" className={cls} />;
+  if (kind === 'lend') return <ArrowUpRight aria-hidden="true" className={cls} />;
+  return <RotateCcw aria-hidden="true" className={cls} />;
+};
+
+const ExportMenu: React.FC<{
+  disabled: boolean;
+  exporting: 'json' | 'pdf' | null;
+  onExportJson: () => void;
+  onExportPdf: () => void;
+}> = ({ disabled, exporting, onExportJson, onExportPdf }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    loadDebts();
-  }, []);
-
-  const loadDebts = async (page = 1) => {
-    try {
-      const response = await debtAPI.getDebts({ page, limit: 100 }); // Load all debts for accurate summary
-      setDebts(response.data.debts || response.data);
-      setPagination(response.data.pagination || { page: 1, limit: 20, total: 0, pages: 0 });
-    } catch (error) {
-      console.error('Failed to load debts:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (window.confirm('Are you sure you want to delete this debt?')) {
-      try {
-        await debtAPI.deleteDebt(id);
-        loadDebts();
-      } catch (error) {
-        console.error('Failed to delete debt:', error);
-      }
-    }
-  };
-
-  const filteredDebts = debts.filter((debt) => {
-    const matchesSearch = debt.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      debt.personName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (debt.notes && debt.notes.toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchesType = !filterType || debt.type === filterType;
-    const matchesStatus = !filterStatus || debt.status === filterStatus;
-    return matchesSearch && matchesType && matchesStatus;
-  });
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return 'bg-yellow-100 text-yellow-700';
-      case 'partially_returned':
-        return 'bg-blue-100 text-blue-700';
-      case 'returned':
-        return 'bg-green-100 text-green-700';
-      default:
-        return 'bg-gray-100 text-gray-700';
-    }
-  };
-
-  const getTypeColor = (type: string) => {
-    if (type === 'borrow') return 'bg-red-100 text-red-700';
-    if (type === 'lend') return 'bg-blue-100 text-blue-700';
-    if (type === 'return') return 'bg-green-100 text-green-700';
-    return 'bg-gray-100 text-gray-700';
-  };
-
-  // Calculate remaining balance per person
-  const getPersonSummary = () => {
-    const summary: Record<string, { borrowed: number; borrowedReturned: number; lent: number; lentReceived: number; net: number }> = {};
-
-    debts.forEach(debt => {
-      if (!summary[debt.personName]) {
-        summary[debt.personName] = { borrowed: 0, borrowedReturned: 0, lent: 0, lentReceived: 0, net: 0 };
-      }
-
-      if (debt.type === 'borrow') {
-        // If status is returned, this is a repayment entry (legacy data)
-        if (debt.status === 'returned') {
-          summary[debt.personName].borrowedReturned += debt.amount;
-        } else {
-          // This is an actual borrow entry
-          summary[debt.personName].borrowed += debt.amount;
-          // Use returnedAmount if available
-          if (debt.returnedAmount > 0) {
-            summary[debt.personName].borrowedReturned += debt.returnedAmount;
-          }
-        }
-      } else if (debt.type === 'lend') {
-        // If status is returned, this is a repayment entry (legacy data)
-        if (debt.status === 'returned') {
-          summary[debt.personName].lentReceived += debt.amount;
-        } else {
-          // This is an actual lend entry
-          summary[debt.personName].lent += debt.amount;
-          // Use returnedAmount if available
-          if (debt.returnedAmount > 0) {
-            summary[debt.personName].lentReceived += debt.returnedAmount;
-          }
-        }
-      } else if (debt.type === 'return') {
-        // New return type entry - add as repayment
-        // We need to determine if this is returning borrowed money or receiving lent money
-        // For now, we'll treat it as a general return entry
-        // This will need context to know which original debt it's returning
-        summary[debt.personName].borrowedReturned += debt.amount;
-      }
-
-      // Net: (owed to you) - (you owe)
-      // Owed to you = lent - lentReceived (money they borrowed - money they returned)
-      // You owe = borrowed - borrowedReturned (money you borrowed - money you returned)
-      const owedToYou = summary[debt.personName].lent - summary[debt.personName].lentReceived;
-      const youOwe = summary[debt.personName].borrowed - summary[debt.personName].borrowedReturned;
-      summary[debt.personName].net = owedToYou - youOwe;
-    });
-
-    return summary;
-  };
-
-  const personSummary = getPersonSummary();
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-      </div>
-    );
-  }
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Debts</h1>
-        <button
-          onClick={() => {
-            setEditingDebt(null);
-            setShowModal(true);
-          }}
-          className="btn btn-primary flex items-center gap-2"
-        >
-          <Plus size={20} />
-          Add Debt
-        </button>
-      </div>
-
-      {/* Person Summary Section */}
-      {Object.keys(personSummary).length > 0 && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">Summary by Person</h2>
-            <div className="flex gap-2">
-              <select
-                value={summaryFilter}
-                onChange={(e) => setSummaryFilter(e.target.value)}
-                className="input text-sm py-1"
-              >
-                <option value="all">All</option>
-                <option value="owing">Owing</option>
-                <option value="owed">Owed</option>
-                <option value="settled">Settled</option>
-              </select>
-            </div>
-          </div>
-          <div className="overflow-x-auto max-h-96 overflow-y-auto">
-            <table className="w-full">
-              <thead className="sticky top-0 bg-white dark:bg-gray-800">
-                <tr className="border-b border-gray-200 dark:border-gray-700">
-                  <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                    Person
-                  </th>
-                  <th className="text-right py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                    Borrowed
-                  </th>
-                  <th className="text-right py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                    Returned
-                  </th>
-                  <th className="text-right py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                    Lent
-                  </th>
-                  <th className="text-right py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                    Received
-                  </th>
-                  <th className="text-right py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                    Net Balance
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.entries(personSummary)
-                  .filter(([_, data]) => {
-                    if (summaryFilter === 'owing') return data.net < 0;
-                    if (summaryFilter === 'owed') return data.net > 0;
-                    if (summaryFilter === 'settled') return data.net === 0;
-                    return true;
-                  })
-                  .map(([personName, data]) => (
-                    <tr key={personName} className="border-b border-gray-200 dark:border-gray-700">
-                      <td className="py-3 px-4 font-medium text-gray-900 dark:text-white">
-                        {personName}
-                      </td>
-                      <td className="py-3 px-4 text-right text-red-600">
-                        {currencySymbol}{data.borrowed.toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4 text-right text-green-600">
-                        {currencySymbol}{data.borrowedReturned.toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4 text-right text-blue-600">
-                        {currencySymbol}{data.lent.toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4 text-right text-purple-600">
-                        {currencySymbol}{data.lentReceived.toLocaleString()}
-                      </td>
-                      <td className={`py-3 px-4 text-right font-bold ${data.net >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                        {data.net >= 0 ? '+' : ''}{currencySymbol}{data.net.toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      <div className="card">
-        <div className="flex flex-col md:flex-row gap-4 mb-6">
-          <div className="flex-2 relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
-            <input
-              type="text"
-              placeholder="Search debts..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="input pl-10 py-3 text-lg"
-            />
-          </div>
-          <select
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="input"
-          >
-            <option value="">All Types</option>
-            {DEBT_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {type.charAt(0).toUpperCase() + type.slice(1)}
-              </option>
-            ))}
-          </select>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="input"
-          >
-            <option value="">All Statuses</option>
-            {DEBT_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status.charAt(0).toUpperCase() + status.slice(1).replace('_', ' ')}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-700">
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Title
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Type
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Person
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Amount
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Returned
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Remaining
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Status
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Date
-                </th>
-                <th className="text-right py-3 px-4 text-sm font-semibold text-gray-600 dark:text-gray-400">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredDebts.map((debt) => (
-                <tr key={debt._id} className="border-b border-gray-200 dark:border-gray-700">
-                  <td className="py-3 px-4">
-                    <div>
-                      <p className="font-medium text-gray-900 dark:text-white">{debt.title}</p>
-                      {debt.notes && (
-                        <p className="text-sm text-gray-600 dark:text-gray-400">{debt.notes}</p>
-                      )}
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className={`px-2 py-1 rounded-full text-sm ${debt.status === 'returned' ? 'bg-green-100 text-green-700' : getTypeColor(debt.type)}`}>
-                      {debt.status === 'returned' ? (
-                        <span className="flex items-center gap-1">
-                          <ArrowUpCircle size={14} />
-                          Repayment
-                        </span>
-                      ) : debt.type === 'borrow' ? (
-                        <span className="flex items-center gap-1">
-                          <ArrowDownCircle size={14} />
-                          Borrow
-                        </span>
-                      ) : debt.type === 'lend' ? (
-                        <span className="flex items-center gap-1">
-                          <ArrowDownCircle size={14} />
-                          Lend
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1">
-                          <ArrowUpCircle size={14} />
-                          Return
-                        </span>
-                      )}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-gray-600 dark:text-gray-400">
-                    {debt.personName}
-                  </td>
-                  <td className="py-3 px-4 font-semibold text-gray-900 dark:text-white">
-                    {currencySymbol}{debt.amount.toLocaleString()}
-                  </td>
-                  <td className="py-3 px-4 text-gray-600 dark:text-gray-400">
-                    {debt.status === 'returned'
-                      ? currencySymbol + debt.amount.toLocaleString()
-                      : currencySymbol + (debt.returnedAmount || 0).toLocaleString()
-                    }
-                  </td>
-                  <td className="py-3 px-4 font-semibold text-gray-900 dark:text-white">
-                    {debt.status === 'returned'
-                      ? currencySymbol + '0'
-                      : currencySymbol + (debt.amount - (debt.returnedAmount || 0)).toLocaleString()
-                    }
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className={`px-2 py-1 rounded-full text-sm ${getStatusColor(debt.status)}`}>
-                      {debt.status.charAt(0).toUpperCase() + debt.status.slice(1).replace('_', ' ')}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-gray-600 dark:text-gray-400">
-                    {new Date(debt.date).toLocaleDateString()}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <div className="flex justify-end gap-2">
-                      {debt.status !== 'returned' && (
-                        <button
-                          onClick={() => {
-                            setReturningDebt(debt);
-                            setShowReturnModal(true);
-                          }}
-                          className="p-2 text-green-600 hover:bg-green-50 rounded"
-                          title="Return debt"
-                        >
-                          <ArrowUpCircle size={18} />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          setEditingDebt(debt);
-                          setShowModal(true);
-                        }}
-                        className="p-2 text-blue-600 hover:bg-blue-50 rounded"
-                      >
-                        <Edit2 size={18} />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(debt._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded"
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {pagination.pages > 1 && (
-          <div className="flex items-center justify-between mt-4">
-            <p className="text-sm text-gray-600 dark:text-gray-400">
-              Showing {((pagination.page - 1) * pagination.limit) + 1} to {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total} debts
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => loadDebts(pagination.page - 1)}
-                disabled={pagination.page === 1}
-                className="btn btn-secondary disabled:opacity-50"
-              >
-                Previous
-              </button>
-              <span className="px-4 py-2 text-gray-600 dark:text-gray-400">
-                Page {pagination.page} of {pagination.pages}
-              </span>
-              <button
-                onClick={() => loadDebts(pagination.page + 1)}
-                disabled={pagination.page === pagination.pages}
-                className="btn btn-secondary disabled:opacity-50"
-              >
-                Next
-              </button>
-            </div>
-          </div>
+    <div ref={ref} className="relative">
+      <Button
+        variant="outline"
+        onClick={() => setOpen((current) => !current)}
+        disabled={disabled}
+        aria-expanded={open}
+        aria-haspopup="menu"
+      >
+        {exporting ? (
+          <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+        ) : (
+          <Download aria-hidden="true" className="h-4 w-4" />
         )}
-      </div>
-
-      {showModal && (
-        <DebtModal
-          debt={editingDebt}
-          existingDebts={debts}
-          onClose={() => {
-            setShowModal(false);
-            setEditingDebt(null);
-          }}
-          onSave={() => {
-            loadDebts();
-            setShowModal(false);
-            setEditingDebt(null);
-          }}
-        />
-      )}
-
-      {showReturnModal && returningDebt && (
-        <ReturnModal
-          debt={returningDebt}
-          currencySymbol={currencySymbol}
-          onClose={() => {
-            setShowReturnModal(false);
-            setReturningDebt(null);
-          }}
-          onSave={() => {
-            loadDebts();
-            setShowReturnModal(false);
-            setReturningDebt(null);
-          }}
-        />
+        Export
+      </Button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-30 mt-2 w-64 overflow-hidden rounded-xl border border-line bg-elevated shadow-lg"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={exporting !== null}
+            onClick={() => {
+              setOpen(false);
+              onExportJson();
+            }}
+            className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-surface disabled:opacity-50"
+          >
+            <FileJson aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <span>
+              <span className="block text-sm font-semibold text-ink">Download JSON backup</span>
+              <span className="mt-0.5 block text-xs text-muted">
+                All debt records as a readable .json file.
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={exporting !== null}
+            onClick={() => {
+              setOpen(false);
+              onExportPdf();
+            }}
+            className="flex w-full items-start gap-3 border-t border-line px-4 py-3 text-left transition-colors hover:bg-surface disabled:opacity-50"
+          >
+            <FileText aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <span>
+              <span className="block text-sm font-semibold text-ink">Download PDF report</span>
+              <span className="mt-0.5 block text-xs text-muted">
+                Printable A4 summary and records, generated on this device.
+              </span>
+            </span>
+          </button>
+        </div>
       )}
     </div>
   );
 };
 
-const DebtModal: React.FC<{
+const DebtFormModal: React.FC<{
   debt: Debt | null;
-  onClose: () => void;
-  onSave: () => void;
   existingDebts: Debt[];
-}> = ({ debt, onClose, onSave, existingDebts }) => {
-  const [formData, setFormData] = useState({
-    title: debt?.title || '',
-    amount: debt?.amount || 0,
-    type: debt?.type || 'borrow',
-    personName: debt?.personName || '',
-    date: debt?.date ? new Date(debt.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-    dueDate: debt?.dueDate ? new Date(debt.dueDate).toISOString().split('T')[0] : '',
-    notes: debt?.notes || '',
+  currency: string;
+  onClose: () => void;
+  onSaved: (mode: 'create' | 'update') => void;
+}> = ({ debt, existingDebts, currency, onClose, onSaved }) => {
+  const toast = useToast();
+  const [form, setForm] = useState({
+    title: debt?.title ?? '',
+    amount: debt ? String(debt.amount) : '',
+    type: (debt?.type ?? 'borrow') as 'borrow' | 'lend' | 'return',
+    personName: debt?.personName ?? '',
+    date: debt ? toDateInputValue(debt.date) : todayInputValue(),
+    dueDate: debt?.dueDate ? toDateInputValue(debt.dueDate) : '',
+    notes: debt?.notes ?? '',
   });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [serverError, setServerError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const dropdownRef = React.useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Get unique person names based on debt type
-  const suggestions = React.useMemo(() => {
+  const suggestions = useMemo(() => {
     const uniqueNames = new Set<string>();
-    existingDebts.forEach(d => {
-      if (formData.type === 'return') {
-        // For return type, show people who have existing borrow or lend debts
+    existingDebts.forEach((d) => {
+      if (form.type === 'return') {
         if (d.type === 'borrow' || d.type === 'lend') {
           uniqueNames.add(d.personName);
         }
       } else {
-        // For borrow/lend, show all existing person names
         uniqueNames.add(d.personName);
       }
     });
     return Array.from(uniqueNames).sort();
-  }, [existingDebts, formData.type]);
+  }, [existingDebts, form.type]);
 
-  // Close dropdown when clicking outside
-  React.useEffect(() => {
+  useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setShowSuggestions(false);
       }
     };
-
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      console.log('Submitting debt data:', formData);
-      // Remove empty strings from optional fields
-      const dataToSubmit = {
-        ...formData,
-        dueDate: formData.dueDate || undefined,
-        notes: formData.notes || undefined,
-      };
-      if (debt) {
-        await debtAPI.updateDebt(debt._id, dataToSubmit);
-      } else {
-        await debtAPI.createDebt(dataToSubmit);
-      }
-      onSave();
-    } catch (error: any) {
-      console.error('Failed to save debt:', error);
-      console.error('Error response:', error.response?.data);
+  const update = (key: keyof typeof form, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    if (errors[key]) {
+      setErrors((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
     }
   };
 
+  const validate = () => {
+    const next: Record<string, string> = {};
+    const amount = Number(form.amount);
+
+    if (!form.title.trim()) next.title = 'Enter a title for this entry.';
+    if (!form.amount.trim() || !Number.isFinite(amount) || amount <= 0) {
+      next.amount = 'Enter an amount greater than zero.';
+    }
+    if (!form.personName.trim()) next.personName = 'Enter the other person\u2019s name.';
+    if (!form.date) next.date = 'Choose a date.';
+
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setServerError('');
+    if (!validate()) return;
+
+    setSaving(true);
+
+    try {
+      const payload = {
+        title: form.title.trim(),
+        amount: Number(form.amount),
+        type: form.type,
+        personName: form.personName.trim(),
+        date: form.date,
+        dueDate: form.dueDate || undefined,
+        notes: form.notes.trim() || undefined,
+      };
+
+      if (debt) {
+        await debtAPI.updateDebt(debt._id, payload);
+        toast.success('Debt updated', `${payload.title} was saved.`);
+      } else {
+        await debtAPI.createDebt(payload);
+        toast.success('Debt added', `${payload.title} was recorded.`);
+      }
+
+      onSaved(debt ? 'update' : 'create');
+    } catch (error) {
+      setServerError(getErrorMessage(error, 'Unable to save this debt. Please try again.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filteredSuggestions = suggestions.filter((name) =>
+    name.toLowerCase().includes(form.personName.toLowerCase())
+  );
+
   return (
-    <Modal onClose={onClose}>
-      <div className="card max-w-md w-full max-h-[90vh] overflow-y-auto">
-        <h2 className="text-2xl font-bold mb-4 text-gray-900 dark:text-white">
-          {debt ? 'Edit Debt' : 'Add Debt'}
-        </h2>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4">
-            <div>
-              <label className="label">Title</label>
-              <input
-                type="text"
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="input"
-                required
-              />
-            </div>
-            <div>
-              <label className="label">Amount</label>
-              <input
-                type="number"
-                value={formData.amount}
-                onChange={(e) => setFormData({ ...formData, amount: e.target.value ? parseFloat(e.target.value) : 0 })}
-                className="input"
-                required
-                min="0"
-                step="0.01"
-              />
-            </div>
-            <div>
-              <label className="label">Type</label>
-              <select
-                value={formData.type}
-                onChange={(e) => setFormData({ ...formData, type: e.target.value as 'borrow' | 'lend' | 'return' })}
-                className="input"
-                required
-              >
-                <option value="borrow">Borrow (you owe someone)</option>
-                <option value="lend">Lend (someone owes you)</option>
-                <option value="return">Repayment</option>
-              </select>
-            </div>
-            <div>
-              <label className="label">Person Name</label>
-              <div className="relative" ref={dropdownRef}>
-                <input
-                  type="text"
-                  value={formData.personName}
-                  onChange={(e) => {
-                    setFormData({ ...formData, personName: e.target.value });
-                    setShowSuggestions(true);
-                  }}
-                  onFocus={() => setShowSuggestions(true)}
-                  className="input"
-                  required
-                />
-                {showSuggestions && suggestions.length > 0 && (
-                  <div className="absolute z-10 w-full mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md shadow-lg max-h-48 overflow-y-auto">
-                    {suggestions
-                      .filter(name => name.toLowerCase().includes(formData.personName.toLowerCase()))
-                      .map((name) => (
-                      <div
-                        key={name}
-                        className="px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-gray-900 dark:text-white"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setFormData({ ...formData, personName: name });
-                          setShowSuggestions(false);
-                        }}
-                      >
-                        {name}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div>
-              <label className="label">Date</label>
-              <input
-                type="date"
-                value={formData.date}
-                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="input"
-                required
-              />
-            </div>
-            <div>
-              <label className="label">Due Date (Optional)</label>
-              <input
-                type="date"
-                value={formData.dueDate}
-                onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-                className="input"
-              />
-            </div>
-            <div>
-              <label className="label">Notes</label>
-              <textarea
-                value={formData.notes}
-                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                className="input"
-                rows={3}
-              />
-            </div>
+    <Modal
+      onClose={onClose}
+      title={debt ? 'Edit debt' : 'Add a debt'}
+      description={
+        debt
+          ? 'Update the details below. Changes are saved to this account.'
+          : 'Record money borrowed, lent or a repayment between you and another person.'
+      }
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form="debt-form" loading={saving}>
+            {debt ? 'Save changes' : 'Add debt'}
+          </Button>
+        </>
+      }
+    >
+      <form id="debt-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {serverError && <Alert tone="error">{serverError}</Alert>}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input
+            label="Title"
+            value={form.title}
+            onChange={(event) => update('title', event.target.value)}
+            placeholder="e.g. Laptop loan"
+            error={errors.title}
+            autoFocus
+            required
+            disabled={saving}
+          />
+          <Input
+            label="Amount"
+            type="number"
+            min="0.01"
+            step="0.01"
+            inputMode="decimal"
+            value={form.amount}
+            onChange={(event) => update('amount', event.target.value)}
+            placeholder="0.00"
+            error={errors.amount}
+            required
+            disabled={saving}
+            trailing={
+              <span className="pr-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                {currency}
+              </span>
+            }
+          />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Select
+            label="Type"
+            value={form.type}
+            onChange={(event) => update('type', event.target.value)}
+            disabled={saving}
+          >
+            <option value="borrow">Borrow — you owe them</option>
+            <option value="lend">Lend — they owe you</option>
+            <option value="return">Repayment</option>
+          </Select>
+
+          <div className="relative" ref={dropdownRef}>
+            <Input
+              label="Person"
+              value={form.personName}
+              onChange={(event) => {
+                update('personName', event.target.value);
+                setShowSuggestions(true);
+              }}
+              onFocus={() => setShowSuggestions(true)}
+              placeholder="e.g. Alex"
+              error={errors.personName}
+              required
+              disabled={saving}
+              autoComplete="off"
+            />
+            {showSuggestions && filteredSuggestions.length > 0 && (
+              <ul className="absolute z-20 mt-1 max-h-44 w-full overflow-y-auto rounded-xl border border-line bg-elevated py-1 shadow-lg">
+                {filteredSuggestions.map((name) => (
+                  <li key={name}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-surface"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        setForm((current) => ({ ...current, personName: name }));
+                        setShowSuggestions(false);
+                      }}
+                    >
+                      <Users aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
+                      {name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          <div className="flex gap-3 mt-6">
-            <button type="button" onClick={onClose} className="btn btn-secondary flex-1">
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary flex-1">
-              {debt ? 'Update' : 'Add'}
-            </button>
-          </div>
-        </form>
-      </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Input
+            label="Date"
+            type="date"
+            value={form.date}
+            onChange={(event) => update('date', event.target.value)}
+            error={errors.date}
+            required
+            disabled={saving}
+          />
+          <Input
+            label="Due date"
+            type="date"
+            value={form.dueDate}
+            onChange={(event) => update('dueDate', event.target.value)}
+            disabled={saving}
+          />
+          <div />
+        </div>
+
+        <Textarea
+          label="Notes"
+          value={form.notes}
+          onChange={(event) => update('notes', event.target.value)}
+          placeholder="Optional context about this debt."
+          rows={3}
+          disabled={saving}
+        />
+      </form>
     </Modal>
   );
 };
 
 const ReturnModal: React.FC<{
   debt: Debt;
-  currencySymbol: string;
+  currency: string;
   onClose: () => void;
-  onSave: () => void;
-}> = ({ debt, currencySymbol, onClose, onSave }) => {
-  const [returnedAmount, setReturnedAmount] = useState(0);
+  onSaved: () => void;
+}> = ({ debt, currency, onClose, onSaved }) => {
+  const toast = useToast();
+  const remaining = debtRemaining(debt);
+  const [amount, setAmount] = useState('');
+  const [error, setError] = useState('');
+  const [serverError, setServerError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const parsed = Number(amount);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setServerError('');
+
+    if (!amount.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      setError('Enter an amount greater than zero.');
+      return;
+    }
+    if (parsed > remaining) {
+      setError(`Amount cannot exceed the remaining ${formatCurrency(remaining, currency)}.`);
+      return;
+    }
+
+    setSaving(true);
+
     try {
-      await debtAPI.returnDebt(debt._id, { returnedAmount });
-      onSave();
-    } catch (error) {
-      console.error('Failed to return debt:', error);
+      await debtAPI.returnDebt(debt._id, { returnedAmount: parsed });
+      toast.success('Repayment recorded', `${formatCurrency(parsed, currency)} on “${debt.title}”.`);
+      onSaved();
+    } catch (submitError) {
+      setServerError(getErrorMessage(submitError, 'Unable to record this repayment.'));
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <Modal onClose={onClose}>
-      <div className="card max-w-md w-full">
-        <h2 className="text-2xl font-bold mb-4 text-gray-900 dark:text-white">
-          Return Debt
-        </h2>
-        <div className="mb-4">
-          <p className="text-gray-600 dark:text-gray-400">
-            <strong>Debt:</strong> {debt.title}
-          </p>
-          <p className="text-gray-600 dark:text-gray-400">
-            <strong>Total Amount:</strong> {currencySymbol}{debt.amount.toLocaleString()}
-          </p>
-          <p className="text-gray-600 dark:text-gray-400">
-            <strong>Already Returned:</strong> {currencySymbol}{(debt.returnedAmount || 0).toLocaleString()}
-          </p>
-          <p className="text-gray-600 dark:text-gray-400">
-            <strong>Remaining:</strong> {currencySymbol}{(debt.amount - (debt.returnedAmount || 0)).toLocaleString()}
-          </p>
-          <p className="text-gray-600 dark:text-gray-400">
-            <strong>Person:</strong> {debt.personName}
-          </p>
+    <Modal
+      onClose={onClose}
+      title="Record a repayment"
+      description={`Apply a payment toward “${debt.title}” with ${debt.personName}.`}
+      size="md"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" form="debt-return-form" loading={saving}>
+            Record repayment
+          </Button>
+        </>
+      }
+    >
+      <form id="debt-return-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {serverError && <Alert tone="error">{serverError}</Alert>}
+
+        <dl className="grid grid-cols-2 gap-3">
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Total</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-ink">
+              {formatCurrency(debt.amount, currency)}
+            </dd>
+          </div>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Repaid</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-ink">
+              {formatCurrency(debtRepaid(debt), currency)}
+            </dd>
+          </div>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Remaining</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-danger">
+              {formatCurrency(remaining, currency)}
+            </dd>
+          </div>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Person</dt>
+            <dd className="mt-1 truncate text-sm font-semibold text-ink">{debt.personName}</dd>
+          </div>
+        </dl>
+
+        <Input
+          label="Amount repaid now"
+          type="number"
+          min="0.01"
+          step="0.01"
+          inputMode="decimal"
+          value={amount}
+          onChange={(event) => {
+            setAmount(event.target.value);
+            if (error) setError('');
+          }}
+          placeholder="0.00"
+          error={error}
+          required
+          autoFocus
+          disabled={saving}
+          trailing={
+            <span className="pr-2 text-xs font-semibold uppercase tracking-wide text-muted">
+              {currency}
+            </span>
+          }
+        />
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={saving || remaining <= 0}
+          onClick={() => setAmount(String(remaining))}
+        >
+          Set to remaining balance
+        </Button>
+      </form>
+    </Modal>
+  );
+};
+
+const DebtDetailModal: React.FC<{
+  debt: Debt;
+  currency: string;
+  onClose: () => void;
+  onEdit: () => void;
+  onRepay: () => void;
+  onDelete: () => void;
+}> = ({ debt, currency, onClose, onEdit, onRepay, onDelete }) => {
+  const kind = debtKind(debt);
+  const remaining = debtRemaining(debt);
+
+  return (
+    <Modal
+      onClose={onClose}
+      title="Debt details"
+      description={formatDate(debt.date)}
+      size="md"
+      footer={
+        <>
+          <Button
+            variant="ghost"
+            onClick={onDelete}
+            className="text-danger hover:bg-danger-soft hover:text-danger sm:mr-auto"
+          >
+            <Trash2 aria-hidden="true" className="h-4 w-4" />
+            Delete
+          </Button>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          {debt.status !== 'returned' && (
+            <Button variant="secondary" onClick={onRepay}>
+              <CircleDollarSign aria-hidden="true" className="h-4 w-4" />
+              Record repayment
+            </Button>
+          )}
+          <Button onClick={onEdit}>
+            <Edit3 aria-hidden="true" className="h-4 w-4" />
+            Edit debt
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted">
+              {DEBT_KIND_LABELS[kind]}
+            </p>
+            <p className="numeric mt-1 text-3xl font-semibold tracking-tight text-ink">
+              {formatCurrency(debt.amount, currency)}
+            </p>
+            <p className="mt-1 text-sm font-semibold text-ink">{debt.title}</p>
+            <p className="mt-0.5 text-sm text-muted">with {debt.personName}</p>
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            <Badge tone={kindBadgeTone(debt)}>{DEBT_KIND_LABELS[kind]}</Badge>
+            <Badge tone={statusBadgeTone(debt.status)}>{DEBT_STATUS_LABELS[debt.status]}</Badge>
+          </div>
         </div>
-        <form onSubmit={handleSubmit}>
-          <div className="space-y-4">
-            <div>
-              <label className="label">Amount to Return</label>
-              <input
-                type="number"
-                value={returnedAmount}
-                onChange={(e) => setReturnedAmount(parseFloat(e.target.value))}
-                className="input"
-                required
-                min="0"
-                step="0.01"
-                max={debt.amount - (debt.returnedAmount || 0)}
-              />
-              <p className="text-sm text-gray-500 mt-1">
-                Maximum: {currencySymbol}{(debt.amount - (debt.returnedAmount || 0)).toLocaleString()}
-              </p>
-            </div>
+
+        <dl className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Repaid</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-success">
+              {formatCurrency(debtRepaid(debt), currency)}
+            </dd>
           </div>
-          <div className="flex gap-3 mt-6">
-            <button type="button" onClick={onClose} className="btn btn-secondary flex-1">
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary flex-1">
-              Return
-            </button>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Remaining</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-danger">
+              {formatCurrency(remaining, currency)}
+            </dd>
           </div>
-        </form>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Due date</dt>
+            <dd className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-ink">
+              <CalendarClock aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
+              {debt.dueDate ? formatDate(debt.dueDate) : 'None'}
+            </dd>
+          </div>
+        </dl>
+
+        {debt.notes && (
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Notes</p>
+            <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-muted">
+              {debt.notes}
+            </p>
+          </div>
+        )}
+
+        <p className="border-t border-line pt-4 text-xs text-muted">
+          Recorded {formatDate(debt.createdAt)} · Updated {formatDate(debt.updatedAt)}
+        </p>
       </div>
     </Modal>
+  );
+};
+
+const Debts: React.FC = () => {
+  const { user } = useAuth();
+  const toast = useToast();
+  const currency = user?.currency || 'USD';
+
+  const [debts, setDebts] = useState<Debt[]>([]);
+  const [allDebts, setAllDebts] = useState<Debt[]>([]);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [filters, setFilters] = useState<DebtFilters>(DEFAULT_FILTERS);
+  const [searchInput, setSearchInput] = useState('');
+  const [summaryFilter, setSummaryFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: PAGE_SIZE, total: 0, pages: 0 });
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
+  const [returnTarget, setReturnTarget] = useState<Debt | null>(null);
+  const [detailDebt, setDetailDebt] = useState<Debt | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Debt | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState<'json' | 'pdf' | null>(null);
+  const requestRef = useRef(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const trimmed = searchInput.trim();
+      setFilters((current) =>
+        current.search === trimmed ? current : { ...current, search: trimmed }
+      );
+      setPage(1);
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const loadDebts = useCallback(
+    async (targetPage: number) => {
+      const requestId = ++requestRef.current;
+      setLoading(true);
+      setError('');
+
+      const [sortBy, sortOrder] = filters.sort.split('-');
+
+      try {
+        const response = await debtAPI.getDebts({
+          page: targetPage,
+          limit: PAGE_SIZE,
+          search: filters.search || undefined,
+          type: filters.type || undefined,
+          status: filters.status || undefined,
+          sortBy,
+          sortOrder,
+        });
+
+        if (requestId !== requestRef.current) return;
+
+        setDebts(response.data.debts || []);
+        setPagination(
+          response.data.pagination || {
+            page: targetPage,
+            limit: PAGE_SIZE,
+            total: 0,
+            pages: 0,
+          }
+        );
+      } catch (loadError) {
+        if (requestId !== requestRef.current) return;
+        setError(getErrorMessage(loadError, 'Unable to load debts. Please try again.'));
+      } finally {
+        if (requestId === requestRef.current) setLoading(false);
+      }
+    },
+    [filters]
+  );
+
+  useEffect(() => {
+    loadDebts(page);
+  }, [loadDebts, page]);
+
+  const loadAllDebts = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      setAllDebts(await fetchAllDebts());
+    } catch {
+      // Summary is best-effort; the paginated list still works.
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAllDebts();
+  }, [loadAllDebts]);
+
+  const refreshAll = useCallback(
+    (targetPage?: number) => {
+      loadDebts(targetPage ?? page);
+      loadAllDebts();
+    },
+    [loadDebts, loadAllDebts, page]
+  );
+
+  const updateFilter = (key: keyof DebtFilters, value: string) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setPage(1);
+  };
+
+  const clearFilters = () => {
+    setFilters(DEFAULT_FILTERS);
+    setSearchInput('');
+    setPage(1);
+  };
+
+  const hasFilters =
+    Boolean(filters.search) || Boolean(filters.type) || Boolean(filters.status);
+
+  const personSummary = useMemo(() => computePersonSummary(allDebts), [allDebts]);
+
+  const filteredSummaryEntries = useMemo(
+    () =>
+      Object.entries(personSummary).filter(([, data]) => {
+        if (summaryFilter === 'owing') return data.net < 0;
+        if (summaryFilter === 'owed') return data.net > 0;
+        if (summaryFilter === 'settled') return data.net === 0;
+        return true;
+      }),
+    [personSummary, summaryFilter]
+  );
+
+  const totals = useMemo(() => {
+    let owedToYou = 0;
+    let youOwe = 0;
+    Object.values(personSummary).forEach((data: PersonDebtSummary) => {
+      if (data.net > 0) owedToYou += data.net;
+      else youOwe += Math.abs(data.net);
+    });
+    return { owedToYou, youOwe, outstanding: owedToYou - youOwe };
+  }, [personSummary]);
+
+  const openCreate = () => {
+    setEditingDebt(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (debt: Debt) => {
+    setDetailDebt(null);
+    setEditingDebt(debt);
+    setFormOpen(true);
+  };
+
+  const closeForm = () => {
+    setFormOpen(false);
+    setEditingDebt(null);
+  };
+
+  const handleSaved = (mode: 'create' | 'update') => {
+    closeForm();
+    if (mode === 'create' && page !== 1) {
+      setPage(1);
+    } else {
+      refreshAll(page);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+
+    setDeleting(true);
+
+    try {
+      await debtAPI.deleteDebt(deleteTarget._id);
+      toast.success('Debt deleted', `“${deleteTarget.title}” was removed.`);
+      setDeleteTarget(null);
+
+      if (debts.length === 1 && page > 1) {
+        setPage(page - 1);
+      } else {
+        refreshAll(page);
+      }
+    } catch (deleteError) {
+      toast.error('Could not delete debt', getErrorMessage(deleteError, 'Please try again.'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleExportJson = async () => {
+    setExporting('json');
+    try {
+      const all = await fetchAllDebts();
+      downloadDebtJson(all, user);
+      toast.success('JSON backup downloaded', `${all.length} debt records exported.`);
+    } catch (exportError) {
+      toast.error('Export failed', getErrorMessage(exportError, 'Unable to export debts.'));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setExporting('pdf');
+    try {
+      const all = await fetchAllDebts();
+      await downloadDebtPdf(all, { userName: user?.name, currency });
+      toast.success('PDF report downloaded', `${all.length} debt records exported.`);
+    } catch (exportError) {
+      toast.error('Export failed', getErrorMessage(exportError, 'Unable to generate the PDF.'));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const activeFilterCount = [filters.search, filters.type, filters.status].filter(Boolean).length;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Obligations"
+        title="Debts"
+        description="Money borrowed, lent and repaid — with per-person balances and offline backups."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu
+              disabled={exporting !== null}
+              exporting={exporting}
+              onExportJson={handleExportJson}
+              onExportPdf={handleExportPdf}
+            />
+            <Button onClick={openCreate}>
+              <Plus aria-hidden="true" className="h-4 w-4" />
+              Add debt
+            </Button>
+          </div>
+        }
+      />
+
+      {Object.keys(personSummary).length > 0 && (
+        <section className="card overflow-hidden" aria-label="Balance summary">
+          <div className="flex flex-col gap-3 border-b border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <div>
+              <h2 className="text-base font-semibold text-ink">Summary by person</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                {summaryLoading ? 'Calculating…' : `${Object.keys(personSummary).length} ${Object.keys(personSummary).length === 1 ? 'person' : 'people'} tracked`}
+              </p>
+            </div>
+            <Select
+              label="Show"
+              value={summaryFilter}
+              onChange={(event) => setSummaryFilter(event.target.value)}
+              containerClassName="sm:w-40"
+            >
+              <option value="all">Everyone</option>
+              <option value="owing">You owe</option>
+              <option value="owed">They owe you</option>
+              <option value="settled">Settled</option>
+            </Select>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-line bg-elevated/40 text-left text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
+                  <th className="px-4 py-3 sm:px-6">Person</th>
+                  <th className="px-4 py-3 text-right">Borrowed</th>
+                  <th className="px-4 py-3 text-right">Returned</th>
+                  <th className="px-4 py-3 text-right">Lent</th>
+                  <th className="px-4 py-3 text-right">Received</th>
+                  <th className="px-4 py-3 text-right sm:px-6">Net balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {filteredSummaryEntries.map(([personName, data]) => (
+                  <tr key={personName} className="transition-colors hover:bg-elevated/40">
+                    <td className="px-4 py-3 sm:px-6">
+                      <span className="flex items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary-strong">
+                          {personName.charAt(0).toUpperCase()}
+                        </span>
+                        <span className="font-semibold text-ink">{personName}</span>
+                      </span>
+                    </td>
+                    <td className="numeric px-4 py-3 text-right text-sm text-danger">
+                      {formatCurrency(data.borrowed, currency)}
+                    </td>
+                    <td className="numeric px-4 py-3 text-right text-sm text-success">
+                      {formatCurrency(data.borrowedReturned, currency)}
+                    </td>
+                    <td className="numeric px-4 py-3 text-right text-sm text-primary">
+                      {formatCurrency(data.lent, currency)}
+                    </td>
+                    <td className="numeric px-4 py-3 text-right text-sm text-muted">
+                      {formatCurrency(data.lentReceived, currency)}
+                    </td>
+                    <td
+                      className={`numeric px-4 py-3 text-right text-sm font-semibold sm:px-6 ${
+                        data.net >= 0 ? 'text-success' : 'text-danger'
+                      }`}
+                    >
+                      {data.net >= 0 ? '+' : '−'}
+                      {formatCurrency(Math.abs(data.net), currency)}
+                    </td>
+                  </tr>
+                ))}
+                {filteredSummaryEntries.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted sm:px-6">
+                      No people match this summary filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <section className="card p-4 sm:p-5" aria-label="Debt filters">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap xl:flex-nowrap xl:items-end">
+          <Input
+            label="Search"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Search title, person or notes"
+            containerClassName="sm:min-w-[240px] sm:flex-1"
+            leading={<Search aria-hidden="true" className="ml-2 h-4 w-4 text-muted" />}
+          />
+
+          <Select
+            label="Type"
+            value={filters.type}
+            onChange={(event) => updateFilter('type', event.target.value)}
+            containerClassName="sm:w-36 xl:w-40"
+          >
+            <option value="">All types</option>
+            {DEBT_TYPES.map((type) => (
+              <option key={type.value} value={type.value}>
+                {type.label}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Status"
+            value={filters.status}
+            onChange={(event) => updateFilter('status', event.target.value)}
+            containerClassName="sm:w-44 xl:w-48"
+          >
+            <option value="">All statuses</option>
+            {DEBT_STATUSES.map((status) => (
+              <option key={status.value} value={status.value}>
+                {status.label}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Sort"
+            value={filters.sort}
+            onChange={(event) => updateFilter('sort', event.target.value)}
+            containerClassName="xl:w-44"
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+
+          {activeFilterCount > 0 && (
+            <Button variant="ghost" onClick={clearFilters} className="xl:mb-0">
+              Clear filters
+            </Button>
+          )}
+        </div>
+
+        {hasFilters && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            {filters.search && (
+              <FilterChip
+                label={`Search: “${filters.search}”`}
+                onRemove={() => {
+                  setSearchInput('');
+                  updateFilter('search', '');
+                }}
+              />
+            )}
+            {filters.type && (
+              <FilterChip
+                label={`Type: ${DEBT_TYPES.find((t) => t.value === filters.type)?.label}`}
+                onRemove={() => updateFilter('type', '')}
+              />
+            )}
+            {filters.status && (
+              <FilterChip
+                label={`Status: ${DEBT_STATUSES.find((s) => s.value === filters.status)?.label}`}
+                onRemove={() => updateFilter('status', '')}
+              />
+            )}
+            {activeFilterCount > 1 && (
+              <Button variant="ghost" size="sm" onClick={clearFilters}>
+                Clear all
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="card overflow-hidden" aria-label="Debt list">
+        <div className="flex flex-col gap-2 border-b border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div>
+            <h2 className="text-base font-semibold text-ink">All debts</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              {pagination.total} {pagination.total === 1 ? 'record' : 'records'}
+              {Object.keys(personSummary).length > 0 &&
+                ` · You’re owed ${formatCurrency(Math.max(totals.owedToYou, 0), currency)} · You owe ${formatCurrency(totals.youOwe, currency)}`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted">
+            {loading ? (
+              <span className="inline-flex items-center gap-1.5">
+                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                Updating…
+              </span>
+            ) : (
+              debts.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={() => refreshAll(page)}>
+                  <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+                  Refresh
+                </Button>
+              )
+            )}
+          </div>
+        </div>
+
+        {error ? (
+          <div className="p-4 sm:p-6">
+            <Alert tone="error" title="Could not load debts">
+              <p>{error}</p>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => loadDebts(page)}>
+                Try again
+              </Button>
+            </Alert>
+          </div>
+        ) : loading && debts.length === 0 ? (
+          <ListSkeleton />
+        ) : debts.length === 0 ? (
+          <div className="p-4 sm:p-6">
+            {hasFilters ? (
+              <EmptyState
+                icon={SearchX}
+                title="No debts match these filters"
+                description="Try a different search or clear the filters to see more."
+                action={
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={CircleDollarSign}
+                title="No debts tracked yet"
+                description="Record money you borrowed, lent or repaid and keep per-person balances in one place."
+                action={
+                  <Button onClick={openCreate}>
+                    <Plus aria-hidden="true" className="h-4 w-4" />
+                    Add your first debt
+                  </Button>
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="hidden lg:block">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-line bg-elevated/40 text-left text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
+                    <th className="px-4 py-3 sm:px-6">Debt</th>
+                    <th className="px-4 py-3">Person</th>
+                    <th className="px-4 py-3">Kind</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                    <th className="px-4 py-3 text-right">Repaid</th>
+                    <th className="px-4 py-3 text-right">Remaining</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3 text-right sm:px-6">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {debts.map((debt) => {
+                    const remaining = debtRemaining(debt);
+                    return (
+                      <tr key={debt._id} className="group transition-colors hover:bg-elevated/40">
+                        <td className="px-4 py-3.5 sm:px-6">
+                          <button
+                            type="button"
+                            onClick={() => setDetailDebt(debt)}
+                            className="block max-w-[220px] text-left"
+                          >
+                            <p className="truncate font-semibold text-ink transition-colors group-hover:text-primary">
+                              {debt.title}
+                            </p>
+                            {debt.notes && (
+                              <p className="mt-0.5 truncate text-xs text-muted">{debt.notes}</p>
+                            )}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3.5 text-sm text-muted">{debt.personName}</td>
+                        <td className="px-4 py-3.5">
+                          <Badge tone={kindBadgeTone(debt)}>
+                            <span className="inline-flex items-center gap-1">
+                              <KindIcon debt={debt} className="h-3 w-3" />
+                              {DEBT_KIND_LABELS[debtKind(debt)]}
+                            </span>
+                          </Badge>
+                        </td>
+                        <td className="numeric px-4 py-3.5 text-right text-sm font-semibold text-ink">
+                          {formatCurrency(debt.amount, currency)}
+                        </td>
+                        <td className="numeric px-4 py-3.5 text-right text-sm text-success">
+                          {formatCurrency(debtRepaid(debt), currency)}
+                        </td>
+                        <td className="numeric px-4 py-3.5 text-right text-sm font-semibold text-danger">
+                          {formatCurrency(remaining, currency)}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <Badge tone={statusBadgeTone(debt.status)}>
+                            {DEBT_STATUS_LABELS[debt.status]}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3.5 text-sm text-muted">
+                          {formatDate(debt.date)}
+                          {debt.dueDate && debt.status !== 'returned' && (
+                            <span className="block text-[11px] text-muted/80">
+                              due {formatDate(debt.dueDate)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-right sm:px-6">
+                          <div className="flex justify-end gap-1">
+                            {debt.status !== 'returned' && (
+                              <Tooltip label="Record repayment">
+                                <button
+                                  type="button"
+                                  onClick={() => setReturnTarget(debt)}
+                                  aria-label={`Record repayment for ${debt.title}`}
+                                  className="rounded-lg p-2 text-muted transition-colors hover:bg-success-soft hover:text-success"
+                                >
+                                  <CircleDollarSign aria-hidden="true" className="h-4 w-4" />
+                                </button>
+                              </Tooltip>
+                            )}
+                            <Tooltip label="View details">
+                              <button
+                                type="button"
+                                onClick={() => setDetailDebt(debt)}
+                                aria-label={`View ${debt.title}`}
+                                className="rounded-lg p-2 text-muted transition-colors hover:bg-surface hover:text-ink"
+                              >
+                                <Eye aria-hidden="true" className="h-4 w-4" />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label="Edit debt">
+                              <button
+                                type="button"
+                                onClick={() => openEdit(debt)}
+                                aria-label={`Edit ${debt.title}`}
+                                className="rounded-lg p-2 text-muted transition-colors hover:bg-surface hover:text-ink"
+                              >
+                                <Edit3 aria-hidden="true" className="h-4 w-4" />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label="Delete debt">
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(debt)}
+                                aria-label={`Delete ${debt.title}`}
+                                className="rounded-lg p-2 text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                              >
+                                <Trash2 aria-hidden="true" className="h-4 w-4" />
+                              </button>
+                            </Tooltip>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="divide-y divide-line lg:hidden">
+              {debts.map((debt) => {
+                const remaining = debtRemaining(debt);
+                return (
+                  <article key={debt._id} className="p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone={kindBadgeTone(debt)}>{DEBT_KIND_LABELS[debtKind(debt)]}</Badge>
+                          <Badge tone={statusBadgeTone(debt.status)}>
+                            {DEBT_STATUS_LABELS[debt.status]}
+                          </Badge>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailDebt(debt)}
+                          className="mt-2 block text-left text-sm font-semibold text-ink"
+                        >
+                          {debt.title}
+                        </button>
+                        <p className="mt-0.5 text-xs text-muted">
+                          {debt.personName} · {formatDate(debt.date)}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="numeric text-sm font-semibold text-ink">
+                          {formatCurrency(debt.amount, currency)}
+                        </p>
+                        <p className="numeric mt-0.5 text-xs font-medium text-danger">
+                          {formatCurrency(remaining, currency)} left
+                        </p>
+                      </div>
+                    </div>
+                    {debt.notes && (
+                      <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted">
+                        {debt.notes}
+                      </p>
+                    )}
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted">
+                        Repaid {formatCurrency(debtRepaid(debt), currency)}
+                      </span>
+                      <div className="flex gap-1">
+                        {debt.status !== 'returned' && (
+                          <button
+                            type="button"
+                            onClick={() => setReturnTarget(debt)}
+                            aria-label={`Record repayment for ${debt.title}`}
+                            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-success-soft hover:text-success"
+                          >
+                            <CircleDollarSign aria-hidden="true" className="h-4 w-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDetailDebt(debt)}
+                          aria-label={`View ${debt.title}`}
+                          className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
+                        >
+                          <Eye aria-hidden="true" className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(debt)}
+                          aria-label={`Edit ${debt.title}`}
+                          className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
+                        >
+                          <Edit3 aria-hidden="true" className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(debt)}
+                          aria-label={`Delete ${debt.title}`}
+                          className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                        >
+                          <Trash2 aria-hidden="true" className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        <Pagination
+          page={pagination.page}
+          pages={pagination.pages}
+          total={pagination.total}
+          limit={pagination.limit}
+          onPageChange={setPage}
+          itemLabel="debts"
+        />
+      </section>
+
+      {formOpen && (
+        <DebtFormModal
+          debt={editingDebt}
+          existingDebts={allDebts.length ? allDebts : debts}
+          currency={currency}
+          onClose={closeForm}
+          onSaved={handleSaved}
+        />
+      )}
+
+      {returnTarget && (
+        <ReturnModal
+          debt={returnTarget}
+          currency={currency}
+          onClose={() => setReturnTarget(null)}
+          onSaved={() => {
+            setReturnTarget(null);
+            refreshAll(page);
+          }}
+        />
+      )}
+
+      {detailDebt && (
+        <DebtDetailModal
+          debt={detailDebt}
+          currency={currency}
+          onClose={() => setDetailDebt(null)}
+          onEdit={() => openEdit(detailDebt)}
+          onRepay={() => {
+            setDetailDebt(null);
+            setReturnTarget(detailDebt);
+          }}
+          onDelete={() => {
+            setDetailDebt(null);
+            setDeleteTarget(detailDebt);
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete this debt?"
+          description={`“${deleteTarget.title}” with ${deleteTarget.personName} will be permanently removed from your records.`}
+          confirmLabel="Delete debt"
+          loading={deleting}
+          onConfirm={handleDelete}
+          onClose={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        />
+      )}
+    </div>
   );
 };
 

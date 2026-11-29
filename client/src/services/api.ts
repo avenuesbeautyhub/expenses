@@ -19,13 +19,25 @@ api.interceptors.request.use(
   }
 );
 
+const CREDENTIAL_CHECK_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/change-password',
+];
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    // Only logout on 401 unauthorized errors
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      window.location.href = '/login';
+      const url = String(error.config?.url || '');
+      const isCredentialCheck = CREDENTIAL_CHECK_PATHS.some((path) => url.includes(path));
+
+      if (!isCredentialCheck) {
+        localStorage.removeItem('token');
+        window.dispatchEvent(new Event('auth:unauthorized'));
+      }
     }
     return Promise.reject(error);
   }

@@ -1,113 +1,148 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { Wallet } from 'lucide-react';
+import { AuthShell } from '../components/auth/AuthShell';
+import { Alert } from '../components/ui/Alert';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Field';
+import { getApiErrorMessage } from '../utils/errors';
 
 const Register: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [confirmError, setConfirmError] = useState('');
+  const [loading, setLoading] = useState(false);
   const { register } = useAuth();
   const navigate = useNavigate();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setError('');
+    setConfirmError('');
 
     if (password !== confirmPassword) {
-      setError('Passwords do not match');
+      setConfirmError('Passwords do not match.');
       return;
     }
 
+    setLoading(true);
+
     try {
-      await register(name, email, password);
-      navigate('/');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Registration failed');
+      await register(name.trim(), email.trim(), password);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to create your account. Please try again.'));
+    } finally {
+      setLoading(false);
     }
   };
 
+  const passwordToggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword((current) => !current)}
+      aria-label={showPassword ? 'Hide password' : 'Show password'}
+      aria-pressed={showPassword}
+      className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
+    >
+      {showPassword ? (
+        <EyeOff aria-hidden="true" className="h-4 w-4" />
+      ) : (
+        <Eye aria-hidden="true" className="h-4 w-4" />
+      )}
+    </button>
+  );
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 px-4">
-      <div className="max-w-md w-full">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-primary-100 rounded-full mb-4">
-            <Wallet className="w-8 h-8 text-primary-600" />
-          </div>
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Create Account</h1>
-          <p className="mt-2 text-gray-600 dark:text-gray-400">Start tracking your expenses</p>
-        </div>
+    <AuthShell
+      eyebrow="Create account"
+      title="Start your personal ledger"
+      description="A clear record of what came in, what went out and what you are working toward."
+      footer={
+        <p>
+          Already have an account?{' '}
+          <Link to="/login" className="link">
+            Sign in
+          </Link>
+        </p>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && <Alert tone="error">{error}</Alert>}
 
-        <div className="card">
-          {error && (
-            <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
-              {error}
-            </div>
-          )}
+        <Input
+          label="Name"
+          type="text"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Your name"
+          autoComplete="name"
+          autoFocus
+          required
+          disabled={loading}
+        />
 
-          <form onSubmit={handleSubmit}>
-            <div className="mb-4">
-              <label className="label">Name</label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="input"
-                required
-              />
-            </div>
+        <Input
+          label="Email"
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="you@example.com"
+          autoComplete="email"
+          required
+          disabled={loading}
+        />
 
-            <div className="mb-4">
-              <label className="label">Email</label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="input"
-                required
-              />
-            </div>
+        <Input
+          label="Password"
+          type={showPassword ? 'text' : 'password'}
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            if (confirmError) setConfirmError('');
+          }}
+          placeholder="At least 6 characters"
+          autoComplete="new-password"
+          required
+          minLength={6}
+          hint="Use at least 6 characters."
+          disabled={loading}
+          trailing={passwordToggle}
+        />
 
-            <div className="mb-4">
-              <label className="label">Password</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="input"
-                required
-                minLength={6}
-              />
-            </div>
+        <Input
+          label="Confirm password"
+          type={showPassword ? 'text' : 'password'}
+          value={confirmPassword}
+          onChange={(event) => {
+            setConfirmPassword(event.target.value);
+            if (confirmError) setConfirmError('');
+          }}
+          placeholder="Repeat your password"
+          autoComplete="new-password"
+          required
+          minLength={6}
+          error={confirmError}
+          disabled={loading}
+          trailing={passwordToggle}
+        />
 
-            <div className="mb-6">
-              <label className="label">Confirm Password</label>
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="input"
-                required
-                minLength={6}
-              />
-            </div>
+        <Button type="submit" size="lg" loading={loading} className="w-full">
+          Create account
+        </Button>
+      </form>
 
-            <button type="submit" className="btn btn-primary w-full">
-              Sign Up
-            </button>
-          </form>
-
-          <p className="mt-4 text-center text-gray-600 dark:text-gray-400">
-            Already have an account?{' '}
-            <Link to="/login" className="text-primary-600 hover:underline">
-              Sign in
-            </Link>
-          </p>
-        </div>
-      </div>
-    </div>
+      <p className="mt-5 flex items-start gap-2 text-xs leading-relaxed text-muted">
+        <ShieldCheck aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+        Your records are scoped to this account. You can update your currency and profile after
+        signing in.
+      </p>
+    </AuthShell>
   );
 };
 

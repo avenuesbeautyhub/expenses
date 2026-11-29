@@ -1,458 +1,276 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CalendarClock,
+  CheckCircle2,
+  Edit3,
+  PauseCircle,
+  PiggyBank,
+  Play,
+  Plus,
+  RefreshCw,
+  SearchX,
+  Trash2,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import { savingsGoalAPI } from '../services/api';
 import { SavingsGoal } from '../types';
-import { Plus, Edit2, Trash2, Target, TrendingUp, Calendar, CheckCircle, PauseCircle, Play } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getCurrencySymbol } from '../utils/currency';
+import { useToast } from '../context/ToastContext';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Button } from '../components/ui/Button';
+import { Input, Select, Textarea } from '../components/ui/Field';
+import { Badge } from '../components/ui/Badge';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Alert } from '../components/ui/Alert';
+import { ProgressBar, ProgressTone } from '../components/ui/ProgressBar';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { Tooltip } from '../components/ui/Tooltip';
 import Modal from '../components/Modal';
+import {
+  formatCurrency,
+  formatDate,
+  formatPercent,
+  getErrorMessage,
+  toDateInputValue,
+} from '../utils/format';
 
-const SavingsGoals: React.FC = () => {
-  const { user } = useAuth();
-  const [goals, setGoals] = useState<SavingsGoal[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [showContributeModal, setShowContributeModal] = useState(false);
-  const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
-  const [contributingGoal, setContributingGoal] = useState<SavingsGoal | null>(null);
-  const [filterStatus, setFilterStatus] = useState<string>('all');
-  const currencySymbol = getCurrencySymbol(user?.currency || 'INR');
+type StatusFilter = 'all' | 'active' | 'completed' | 'paused';
 
-  const loadGoals = async () => {
-    try {
-      setLoading(true);
-      const response = await savingsGoalAPI.getSavingsGoals({ limit: 100 });
-      setGoals(response.data.goals || response.data);
-    } catch (error) {
-      console.error('Failed to load savings goals:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'paused', label: 'Paused' },
+] as const;
 
-  useEffect(() => {
-    loadGoals();
-  }, []);
-
-  const filteredGoals = goals.filter(goal => {
-    if (filterStatus === 'all') return true;
-    return goal.status === filterStatus;
-  });
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active':
-        return 'bg-blue-100 text-blue-700';
-      case 'completed':
-        return 'bg-green-100 text-green-700';
-      case 'paused':
-        return 'bg-yellow-100 text-yellow-700';
-      default:
-        return 'bg-gray-100 text-gray-700';
-    }
-  };
-
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'active':
-        return <Play size={14} />;
-      case 'completed':
-        return <CheckCircle size={14} />;
-      case 'paused':
-        return <PauseCircle size={14} />;
-      default:
-        return null;
-    }
-  };
-
-  const calculateProgress = (current: number, target: number) => {
-    if (target === 0) return 0;
-    return Math.min((current / target) * 100, 100);
-  };
-
-  const calculateDaysRemaining = (targetDate: string) => {
-    const today = new Date();
-    const target = new Date(targetDate);
-    const diffTime = target.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays;
-  };
-
-  const handleDelete = async (id: string) => {
-    if (window.confirm('Are you sure you want to delete this savings goal?')) {
-      try {
-        await savingsGoalAPI.deleteSavingsGoal(id);
-        loadGoals();
-      } catch (error) {
-        console.error('Failed to delete savings goal:', error);
-      }
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Savings Goals</h1>
-        <button
-          onClick={() => {
-            setEditingGoal(null);
-            setShowModal(true);
-          }}
-          className="flex items-center gap-2 bg-primary-600 text-white px-4 py-2 rounded-lg hover:bg-primary-700 transition"
-        >
-          <Plus size={20} />
-          Add Goal
-        </button>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-blue-100 dark:bg-blue-900 rounded-lg">
-              <Target className="text-blue-600 dark:text-blue-400" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Total Target</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {currencySymbol}{goals.reduce((sum, g) => sum + g.targetAmount, 0).toLocaleString()}
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-green-100 dark:bg-green-900 rounded-lg">
-              <TrendingUp className="text-green-600 dark:text-green-400" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Total Saved</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {currencySymbol}{goals.reduce((sum, g) => sum + g.currentAmount, 0).toLocaleString()}
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-purple-100 dark:bg-purple-900 rounded-lg">
-              <CheckCircle className="text-purple-600 dark:text-purple-400" size={24} />
-            </div>
-            <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Completed</p>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {goals.filter(g => g.status === 'completed').length}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter */}
-      <div className="flex gap-2">
-        <button
-          onClick={() => setFilterStatus('all')}
-          className={`px-4 py-2 rounded-lg transition ${
-            filterStatus === 'all'
-              ? 'bg-primary-600 text-white'
-              : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-          }`}
-        >
-          All
-        </button>
-        <button
-          onClick={() => setFilterStatus('active')}
-          className={`px-4 py-2 rounded-lg transition ${
-            filterStatus === 'active'
-              ? 'bg-primary-600 text-white'
-              : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-          }`}
-        >
-          Active
-        </button>
-        <button
-          onClick={() => setFilterStatus('completed')}
-          className={`px-4 py-2 rounded-lg transition ${
-            filterStatus === 'completed'
-              ? 'bg-primary-600 text-white'
-              : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-          }`}
-        >
-          Completed
-        </button>
-        <button
-          onClick={() => setFilterStatus('paused')}
-          className={`px-4 py-2 rounded-lg transition ${
-            filterStatus === 'paused'
-              ? 'bg-primary-600 text-white'
-              : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-          }`}
-        >
-          Paused
-        </button>
-      </div>
-
-      {/* Goals List */}
-      {filteredGoals.length === 0 ? (
-        <div className="text-center py-12 text-gray-500 dark:text-gray-400">
-          <Target size={48} className="mx-auto mb-4 opacity-50" />
-          <p className="text-lg">No savings goals yet</p>
-          <p className="text-sm">Create your first savings goal to start tracking</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredGoals.map((goal) => {
-            const progress = calculateProgress(goal.currentAmount, goal.targetAmount);
-            const daysRemaining = calculateDaysRemaining(goal.targetDate);
-            const isOverdue = daysRemaining < 0;
-
-            return (
-              <div key={goal._id} className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-                <div className="flex justify-between items-start mb-4">
-                  <div>
-                    <h3 className="font-semibold text-gray-900 dark:text-white">{goal.title}</h3>
-                    <p className="text-sm text-gray-600 dark:text-gray-400">{goal.category}</p>
-                  </div>
-                  <span className={`px-2 py-1 rounded-full text-xs flex items-center gap-1 ${getStatusColor(goal.status)}`}>
-                    {getStatusIcon(goal.status)}
-                    {goal.status.charAt(0).toUpperCase() + goal.status.slice(1)}
-                  </span>
-                </div>
-
-                {/* Progress Bar */}
-                <div className="mb-4">
-                  <div className="flex justify-between text-sm mb-1">
-                    <span className="text-gray-600 dark:text-gray-400">
-                      {currencySymbol}{goal.currentAmount.toLocaleString()}
-                    </span>
-                    <span className="text-gray-900 dark:text-white font-medium">
-                      {currencySymbol}{goal.targetAmount.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
-                    <div
-                      className={`h-3 rounded-full transition-all ${
-                        progress >= 100 ? 'bg-green-500' : 'bg-primary-600'
-                      }`}
-                      style={{ width: `${progress}%` }}
-                    />
-                  </div>
-                  <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{progress.toFixed(1)}% complete</p>
-                </div>
-
-                {/* Target Date */}
-                <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 mb-4">
-                  <Calendar size={16} />
-                  <span>
-                    {isOverdue
-                      ? `Overdue by ${Math.abs(daysRemaining)} days`
-                      : daysRemaining === 0
-                      ? 'Due today'
-                      : `${daysRemaining} days remaining`}
-                  </span>
-                </div>
-
-                {/* Actions */}
-                <div className="flex gap-2">
-                  {goal.status === 'active' && (
-                    <button
-                      onClick={() => {
-                        setContributingGoal(goal);
-                        setShowContributeModal(true);
-                      }}
-                      className="flex-1 bg-green-600 text-white px-3 py-2 rounded-lg hover:bg-green-700 transition text-sm"
-                    >
-                      Add Money
-                    </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      setEditingGoal(goal);
-                      setShowModal(true);
-                    }}
-                    className="flex-1 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 px-3 py-2 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition text-sm flex items-center justify-center gap-1"
-                  >
-                    <Edit2 size={14} />
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleDelete(goal._id)}
-                    className="bg-red-100 dark:bg-red-900 text-red-600 dark:text-red-400 px-3 py-2 rounded-lg hover:bg-red-200 dark:hover:bg-red-800 transition"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Add/Edit Modal */}
-      {showModal && (
-        <GoalModal
-          goal={editingGoal}
-          onClose={() => {
-            setShowModal(false);
-            setEditingGoal(null);
-          }}
-          onSave={() => {
-            loadGoals();
-            setShowModal(false);
-            setEditingGoal(null);
-          }}
-        />
-      )}
-
-      {/* Contribute Modal */}
-      {showContributeModal && contributingGoal && (
-        <ContributeModal
-          goal={contributingGoal}
-          onClose={() => {
-            setShowContributeModal(false);
-            setContributingGoal(null);
-          }}
-          onSave={() => {
-            loadGoals();
-            setShowContributeModal(false);
-            setContributingGoal(null);
-          }}
-        />
-      )}
-    </div>
-  );
+const statusBadgeTone = (status: SavingsGoal['status']): 'primary' | 'success' | 'warning' => {
+  if (status === 'completed') return 'success';
+  if (status === 'paused') return 'warning';
+  return 'primary';
 };
 
-const GoalModal: React.FC<{
-  goal: SavingsGoal | null;
-  onClose: () => void;
-  onSave: () => void;
-}> = ({ goal, onClose, onSave }) => {
-  const [formData, setFormData] = useState({
-    title: goal?.title || '',
-    targetAmount: goal?.targetAmount || 0,
-    currentAmount: goal?.currentAmount || 0,
-    category: goal?.category || '',
-    targetDate: goal?.targetDate ? new Date(goal.targetDate).toISOString().split('T')[0] : '',
-    status: goal?.status || 'active',
-    description: goal?.description || '',
-  });
+const statusLabel = (status: SavingsGoal['status']): string =>
+  status.charAt(0).toUpperCase() + status.slice(1);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+const progressTone = (progress: number): ProgressTone => {
+  if (progress >= 100) return 'success';
+  if (progress >= 75) return 'primary';
+  return 'accent';
+};
+
+const daysUntil = (targetDate: string): number => {
+  const diff = new Date(targetDate).getTime() - Date.now();
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+};
+
+const ListSkeleton: React.FC = () => (
+  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-hidden="true">
+    {[0, 1, 2].map((item) => (
+      <div key={item} className="card space-y-4 p-5">
+        <div className="skeleton h-4 w-1/2" />
+        <div className="skeleton h-2.5 w-full rounded-full" />
+        <div className="grid grid-cols-2 gap-2">
+          <div className="skeleton h-8" />
+          <div className="skeleton h-8" />
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+const GoalFormModal: React.FC<{
+  goal: SavingsGoal | null;
+  currency: string;
+  onClose: () => void;
+  onSaved: (mode: 'create' | 'update') => void;
+}> = ({ goal, currency, onClose, onSaved }) => {
+  const toast = useToast();
+  const [form, setForm] = useState({
+    title: goal?.title ?? '',
+    category: goal?.category ?? '',
+    targetAmount: goal ? String(goal.targetAmount) : '',
+    currentAmount: goal ? String(goal.currentAmount) : '0',
+    targetDate: goal ? toDateInputValue(goal.targetDate) : '',
+    status: (goal?.status ?? 'active') as SavingsGoal['status'],
+    description: goal?.description ?? '',
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [serverError, setServerError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const update = (key: keyof typeof form, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    if (errors[key]) {
+      setErrors((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
+  const validate = () => {
+    const next: Record<string, string> = {};
+    const target = Number(form.targetAmount);
+    const current = Number(form.currentAmount);
+
+    if (!form.title.trim()) next.title = 'Enter a title for this goal.';
+    if (!form.category.trim()) next.category = 'Enter a category.';
+    if (!form.targetAmount.trim() || !Number.isFinite(target) || target <= 0) {
+      next.targetAmount = 'Enter a target amount greater than zero.';
+    }
+    if (form.currentAmount.trim() && (!Number.isFinite(current) || current < 0)) {
+      next.currentAmount = 'Enter a valid amount.';
+    }
+    if (!form.targetDate) next.targetDate = 'Choose a target date.';
+
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setServerError('');
+    if (!validate()) return;
+
+    setSaving(true);
+
     try {
-      const dataToSubmit = {
-        ...formData,
-        description: formData.description || undefined,
+      const payload = {
+        title: form.title.trim(),
+        category: form.category.trim(),
+        targetAmount: Number(form.targetAmount),
+        currentAmount: Number(form.currentAmount) || 0,
+        targetDate: form.targetDate,
+        status: form.status,
+        description: form.description.trim() || undefined,
       };
 
       if (goal) {
-        await savingsGoalAPI.updateSavingsGoal(goal._id, dataToSubmit);
+        await savingsGoalAPI.updateSavingsGoal(goal._id, payload);
+        toast.success('Goal updated', `${payload.title} was saved.`);
       } else {
-        await savingsGoalAPI.createSavingsGoal(dataToSubmit);
+        await savingsGoalAPI.createSavingsGoal(payload);
+        toast.success('Goal created', `${payload.title} was added.`);
       }
-      onSave();
+
+      onSaved(goal ? 'update' : 'create');
     } catch (error) {
-      console.error('Failed to save savings goal:', error);
+      setServerError(getErrorMessage(error, 'Unable to save this goal. Please try again.'));
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <Modal onClose={onClose} title={goal ? 'Edit Savings Goal' : 'Add Savings Goal'}>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="label">Title</label>
-          <input
-            type="text"
-            value={formData.title}
-            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-            className="input"
-            required
-          />
-        </div>
-        <div>
-          <label className="label">Category</label>
-          <input
-            type="text"
-            value={formData.category}
-            onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-            className="input"
-            required
-            placeholder="e.g., Emergency Fund, Vacation, New Car"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="label">Target Amount</label>
-            <input
-              type="number"
-              value={formData.targetAmount}
-              onChange={(e) => setFormData({ ...formData, targetAmount: parseFloat(e.target.value) || 0 })}
-              className="input"
-              required
-              min="0"
-              step="0.01"
-            />
-          </div>
-          <div>
-            <label className="label">Current Amount</label>
-            <input
-              type="number"
-              value={formData.currentAmount}
-              onChange={(e) => setFormData({ ...formData, currentAmount: parseFloat(e.target.value) || 0 })}
-              className="input"
-              min="0"
-              step="0.01"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="label">Target Date</label>
-          <input
-            type="date"
-            value={formData.targetDate}
-            onChange={(e) => setFormData({ ...formData, targetDate: e.target.value })}
-            className="input"
-            required
-          />
-        </div>
-        <div>
-          <label className="label">Status</label>
-          <select
-            value={formData.status}
-            onChange={(e) => setFormData({ ...formData, status: e.target.value as 'active' | 'completed' | 'paused' })}
-            className="input"
-            required
-          >
-            <option value="active">Active</option>
-            <option value="paused">Paused</option>
-            <option value="completed">Completed</option>
-          </select>
-        </div>
-        <div>
-          <label className="label">Description (Optional)</label>
-          <textarea
-            value={formData.description}
-            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-            className="input"
-            rows={3}
-          />
-        </div>
-        <div className="flex gap-3 pt-4">
-          <button type="button" onClick={onClose} className="flex-1 btn-secondary">
+    <Modal
+      onClose={onClose}
+      title={goal ? 'Edit savings goal' : 'Add a savings goal'}
+      description={
+        goal
+          ? 'Adjust the target, deadline or status.'
+          : 'Set something you are saving toward and track progress over time.'
+      }
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
-          </button>
-          <button type="submit" className="flex-1 btn-primary">
-            {goal ? 'Update' : 'Create'}
-          </button>
+          </Button>
+          <Button type="submit" form="goal-form" loading={saving}>
+            {goal ? 'Save changes' : 'Create goal'}
+          </Button>
+        </>
+      }
+    >
+      <form id="goal-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {serverError && <Alert tone="error">{serverError}</Alert>}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input
+            label="Title"
+            value={form.title}
+            onChange={(event) => update('title', event.target.value)}
+            placeholder="e.g. Emergency fund"
+            error={errors.title}
+            autoFocus
+            required
+            disabled={saving}
+          />
+          <Input
+            label="Category"
+            value={form.category}
+            onChange={(event) => update('category', event.target.value)}
+            placeholder="e.g. Emergency, Vacation"
+            error={errors.category}
+            required
+            disabled={saving}
+          />
         </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Input
+            label="Target amount"
+            type="number"
+            min="0.01"
+            step="0.01"
+            inputMode="decimal"
+            value={form.targetAmount}
+            onChange={(event) => update('targetAmount', event.target.value)}
+            placeholder="0.00"
+            error={errors.targetAmount}
+            required
+            disabled={saving}
+            trailing={
+              <span className="pr-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                {currency}
+              </span>
+            }
+          />
+          <Input
+            label="Saved so far"
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            value={form.currentAmount}
+            onChange={(event) => update('currentAmount', event.target.value)}
+            placeholder="0.00"
+            error={errors.currentAmount}
+            disabled={saving}
+          />
+          <Input
+            label="Target date"
+            type="date"
+            value={form.targetDate}
+            onChange={(event) => update('targetDate', event.target.value)}
+            error={errors.targetDate}
+            required
+            disabled={saving}
+          />
+        </div>
+
+        <Select
+          label="Status"
+          value={form.status}
+          onChange={(event) => update('status', event.target.value)}
+          disabled={saving}
+        >
+          <option value="active">Active</option>
+          <option value="paused">Paused</option>
+          <option value="completed">Completed</option>
+        </Select>
+
+        <Textarea
+          label="Description"
+          value={form.description}
+          onChange={(event) => update('description', event.target.value)}
+          placeholder="Optional notes about this goal."
+          rows={3}
+          disabled={saving}
+        />
       </form>
     </Modal>
   );
@@ -460,56 +278,492 @@ const GoalModal: React.FC<{
 
 const ContributeModal: React.FC<{
   goal: SavingsGoal;
+  currency: string;
   onClose: () => void;
-  onSave: () => void;
-}> = ({ goal, onClose, onSave }) => {
+  onSaved: () => void;
+}> = ({ goal, currency, onClose, onSaved }) => {
+  const toast = useToast();
+  const remaining = Math.max(goal.targetAmount - goal.currentAmount, 0);
   const [amount, setAmount] = useState('');
+  const [error, setError] = useState('');
+  const [serverError, setServerError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const parsed = Number(amount);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setServerError('');
+
+    if (!amount.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      setError('Enter an amount greater than zero.');
+      return;
+    }
+
+    setSaving(true);
+
     try {
-      await savingsGoalAPI.addContribution(goal._id, { amount: parseFloat(amount) });
-      onSave();
-    } catch (error) {
-      console.error('Failed to add contribution:', error);
+      await savingsGoalAPI.addContribution(goal._id, { amount: parsed });
+      toast.success('Contribution added', `${formatCurrency(parsed, currency)} toward “${goal.title}”.`);
+      onSaved();
+    } catch (submitError) {
+      setServerError(getErrorMessage(submitError, 'Unable to add this contribution.'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const currencySymbol = getCurrencySymbol(localStorage.getItem('currency') || 'INR');
-
   return (
-    <Modal onClose={onClose} title={`Add to ${goal.title}`}>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="label">Contribution Amount</label>
-          <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">{currencySymbol}</span>
-            <input
-              type="number"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="input pl-8"
-              required
-              min="0"
-              step="0.01"
-              placeholder="0.00"
-            />
-          </div>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
-            Current: {currencySymbol}{goal.currentAmount.toLocaleString()} / {currencySymbol}
-            {goal.targetAmount.toLocaleString()}
-          </p>
-        </div>
-        <div className="flex gap-3 pt-4">
-          <button type="button" onClick={onClose} className="flex-1 btn-secondary">
+    <Modal
+      onClose={onClose}
+      title={`Add to ${goal.title}`}
+      description={`${formatCurrency(goal.currentAmount, currency)} of ${formatCurrency(goal.targetAmount, currency)} saved so far.`}
+      size="md"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
-          </button>
-          <button type="submit" className="flex-1 btn-primary">
-            Add Contribution
-          </button>
-        </div>
+          </Button>
+          <Button type="submit" form="goal-contribute-form" loading={saving}>
+            Add contribution
+          </Button>
+        </>
+      }
+    >
+      <form id="goal-contribute-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {serverError && <Alert tone="error">{serverError}</Alert>}
+
+        <dl className="grid grid-cols-3 gap-3">
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Saved</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-ink">
+              {formatCurrency(goal.currentAmount, currency)}
+            </dd>
+          </div>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Target</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-ink">
+              {formatCurrency(goal.targetAmount, currency)}
+            </dd>
+          </div>
+          <div className="rounded-xl border border-line bg-elevated/50 p-3">
+            <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Left</dt>
+            <dd className="numeric mt-1 text-sm font-semibold text-danger">
+              {formatCurrency(remaining, currency)}
+            </dd>
+          </div>
+        </dl>
+
+        <Input
+          label="Contribution amount"
+          type="number"
+          min="0.01"
+          step="0.01"
+          inputMode="decimal"
+          value={amount}
+          onChange={(event) => {
+            setAmount(event.target.value);
+            if (error) setError('');
+          }}
+          placeholder="0.00"
+          error={error}
+          required
+          autoFocus
+          disabled={saving}
+          trailing={
+            <span className="pr-2 text-xs font-semibold uppercase tracking-wide text-muted">
+              {currency}
+            </span>
+          }
+        />
+
+        {remaining > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={() => setAmount(String(remaining))}
+          >
+            Set to remaining balance
+          </Button>
+        )}
       </form>
     </Modal>
+  );
+};
+
+const SavingsGoals: React.FC = () => {
+  const { user } = useAuth();
+  const toast = useToast();
+  const currency = user?.currency || 'USD';
+
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [filterStatus, setFilterStatus] = useState<StatusFilter>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
+  const [contributingGoal, setContributingGoal] = useState<SavingsGoal | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SavingsGoal | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const requestRef = useRef(0);
+
+  const loadGoals = useCallback(async () => {
+    const requestId = ++requestRef.current;
+    setLoading(true);
+    setError('');
+
+    try {
+      const response = await savingsGoalAPI.getSavingsGoals({ limit: 100 });
+      if (requestId !== requestRef.current) return;
+      setGoals(response.data.goals || response.data || []);
+    } catch (loadError) {
+      if (requestId !== requestRef.current) return;
+      setError(getErrorMessage(loadError, 'Unable to load savings goals. Please try again.'));
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadGoals();
+  }, [loadGoals]);
+
+  const filteredGoals = useMemo(
+    () => (filterStatus === 'all' ? goals : goals.filter((goal) => goal.status === filterStatus)),
+    [goals, filterStatus]
+  );
+
+  const summary = useMemo(() => {
+    const totalTarget = goals.reduce((sum, g) => sum + g.targetAmount, 0);
+    const totalSaved = goals.reduce((sum, g) => sum + g.currentAmount, 0);
+    const completed = goals.filter((g) => g.status === 'completed').length;
+    const active = goals.filter((g) => g.status === 'active').length;
+    const fundedPercent = totalTarget > 0 ? Math.min((totalSaved / totalTarget) * 100, 100) : 0;
+    return { totalTarget, totalSaved, completed, active, fundedPercent };
+  }, [goals]);
+
+  const openCreate = () => {
+    setEditingGoal(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (goal: SavingsGoal) => {
+    setEditingGoal(goal);
+    setFormOpen(true);
+  };
+
+  const closeForm = () => {
+    setFormOpen(false);
+    setEditingGoal(null);
+  };
+
+  const handleSaved = () => {
+    closeForm();
+    loadGoals();
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+
+    setDeleting(true);
+
+    try {
+      await savingsGoalAPI.deleteSavingsGoal(deleteTarget._id);
+      toast.success('Goal deleted', `“${deleteTarget.title}” was removed.`);
+      setDeleteTarget(null);
+      loadGoals();
+    } catch (deleteError) {
+      toast.error('Could not delete goal', getErrorMessage(deleteError, 'Please try again.'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Planning"
+        title="Savings goals"
+        description="Targets you are working toward, with progress tracked against your contributions."
+        actions={
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" className="h-4 w-4" />
+            Add goal
+          </Button>
+        }
+      />
+
+      {goals.length > 0 && (
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Goals summary">
+          <div className="card">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
+                <PiggyBank aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
+                  Total target
+                </p>
+                <p className="numeric mt-1 text-xl font-semibold tracking-tight text-ink">
+                  {formatCurrency(summary.totalTarget, currency)}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="card">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-success-soft text-success">
+                <TrendingUp aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
+                  Total saved
+                </p>
+                <p className="numeric mt-1 text-xl font-semibold tracking-tight text-ink">
+                  {formatCurrency(summary.totalSaved, currency)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {formatPercent(summary.fundedPercent, 0)} funded overall
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="card">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-strong">
+                <Wallet aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
+                  Active goals
+                </p>
+                <p className="numeric mt-1 text-xl font-semibold tracking-tight text-ink">
+                  {summary.active}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="card">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-success-soft text-success">
+                <CheckCircle2 aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted">
+                  Completed
+                </p>
+                <p className="numeric mt-1 text-xl font-semibold tracking-tight text-ink">
+                  {summary.completed}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          ariaLabel="Filter goals by status"
+          options={STATUS_OPTIONS}
+          value={filterStatus}
+          onChange={setFilterStatus}
+          size="sm"
+        />
+        {loading && goals.length > 0 && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+            Updating…
+          </span>
+        )}
+      </div>
+
+      {error ? (
+        <Alert tone="error" title="Could not load savings goals">
+          <p>{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" onClick={loadGoals}>
+            Try again
+          </Button>
+        </Alert>
+      ) : loading && goals.length === 0 ? (
+        <ListSkeleton />
+      ) : filteredGoals.length === 0 ? (
+        <section className="card p-4 sm:p-6">
+          {goals.length === 0 ? (
+            <EmptyState
+              icon={PiggyBank}
+              title="No savings goals yet"
+              description="Create a goal for something you're saving toward — an emergency fund, a trip or a purchase."
+              action={
+                <Button onClick={openCreate}>
+                  <Plus aria-hidden="true" className="h-4 w-4" />
+                  Add your first goal
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={SearchX}
+              title={`No ${filterStatus} goals`}
+              description="Try a different status filter to see your other goals."
+              action={
+                <Button variant="secondary" onClick={() => setFilterStatus('all')}>
+                  Show all goals
+                </Button>
+              }
+            />
+          )}
+        </section>
+      ) : (
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Savings goals">
+          {filteredGoals.map((goal) => {
+            const progress =
+              goal.targetAmount > 0
+                ? Math.min((goal.currentAmount / goal.targetAmount) * 100, 100)
+                : 0;
+            const days = daysUntil(goal.targetDate);
+            const overdue = days < 0;
+            const remaining = Math.max(goal.targetAmount - goal.currentAmount, 0);
+
+            return (
+              <article key={goal._id} className="card flex flex-col p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <Badge tone={statusBadgeTone(goal.status)}>
+                      <span className="inline-flex items-center gap-1">
+                        {goal.status === 'active' && <Play aria-hidden="true" className="h-3 w-3" />}
+                        {goal.status === 'completed' && (
+                          <CheckCircle2 aria-hidden="true" className="h-3 w-3" />
+                        )}
+                        {goal.status === 'paused' && (
+                          <PauseCircle aria-hidden="true" className="h-3 w-3" />
+                        )}
+                        {statusLabel(goal.status)}
+                      </span>
+                    </Badge>
+                    <h3 className="mt-2 truncate text-base font-semibold text-ink">{goal.title}</h3>
+                    <p className="mt-0.5 text-xs text-muted">{goal.category}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <Tooltip label="Edit goal">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(goal)}
+                        aria-label={`Edit ${goal.title}`}
+                        className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface hover:text-ink"
+                      >
+                        <Edit3 aria-hidden="true" className="h-4 w-4" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip label="Delete goal">
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(goal)}
+                        aria-label={`Delete ${goal.title}`}
+                        className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                      >
+                        <Trash2 aria-hidden="true" className="h-4 w-4" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+
+                {goal.description && (
+                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted">
+                    {goal.description}
+                  </p>
+                )}
+
+                <div className="mt-4">
+                  <ProgressBar
+                    value={goal.currentAmount}
+                    max={goal.targetAmount}
+                    tone={progressTone(progress)}
+                    label={`${formatPercent(progress, 1)} complete`}
+                    valueLabel={`${formatCurrency(goal.currentAmount, currency)} / ${formatCurrency(goal.targetAmount, currency)}`}
+                    showValue
+                  />
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />
+                    {overdue
+                      ? `Overdue by ${Math.abs(days)} days`
+                      : days === 0
+                        ? 'Due today'
+                        : `${days} days left`}
+                  </span>
+                  <span className="numeric">{formatCurrency(remaining, currency)} to go</span>
+                </div>
+
+                {goal.targetDate && (
+                  <p className="mt-1 text-[11px] text-muted/80">Target {formatDate(goal.targetDate)}</p>
+                )}
+
+                <div className="mt-4 flex gap-2 border-t border-line pt-4">
+                  {goal.status === 'active' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => setContributingGoal(goal)}
+                    >
+                      <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                      Add money
+                    </Button>
+                  )}
+                  <Button
+                    variant={goal.status === 'active' ? 'outline' : 'secondary'}
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => openEdit(goal)}
+                  >
+                    <Edit3 aria-hidden="true" className="h-3.5 w-3.5" />
+                    Edit
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {formOpen && (
+        <GoalFormModal
+          goal={editingGoal}
+          currency={currency}
+          onClose={closeForm}
+          onSaved={handleSaved}
+        />
+      )}
+
+      {contributingGoal && (
+        <ContributeModal
+          goal={contributingGoal}
+          currency={currency}
+          onClose={() => setContributingGoal(null)}
+          onSaved={() => {
+            setContributingGoal(null);
+            loadGoals();
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete this goal?"
+          description={`“${deleteTarget.title}” and its progress will be permanently removed.`}
+          confirmLabel="Delete goal"
+          loading={deleting}
+          onConfirm={handleDelete}
+          onClose={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        />
+      )}
+    </div>
   );
 };
 

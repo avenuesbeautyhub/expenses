@@ -1,112 +1,121 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight, CheckCircle2, Mail } from 'lucide-react';
 import { authAPI } from '../services/api';
-import { Mail, ArrowLeft, CheckCircle } from 'lucide-react';
+import { AuthShell } from '../components/auth/AuthShell';
+import { Alert } from '../components/ui/Alert';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Field';
+import { getApiErrorMessage } from '../utils/errors';
 
 const ForgotPassword: React.FC = () => {
   const [email, setEmail] = useState('');
-  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [resetToken, setResetToken] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
     setLoading(true);
-    setMessage('');
+
     try {
-      const response = await authAPI.forgotPassword({ email });
-      setMessage(response.data.message);
+      const response = await authAPI.forgotPassword({ email: email.trim() });
+      setResetToken(response.data.resetToken || '');
       setSuccess(true);
-    } catch (error: any) {
-      setMessage(error.response?.data?.message || 'Failed to send reset email');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to request a reset link. Please try again.'));
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 px-4">
-      <div className="max-w-md w-full">
-        <Link to="/login" className="inline-flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white mb-6">
-          <ArrowLeft size={20} />
-          Back to Login
-        </Link>
+  const startOver = () => {
+    setSuccess(false);
+    setResetToken('');
+    setEmail('');
+    setError('');
+  };
 
-        <div className="card">
-          <div className="text-center mb-8">
-            {success ? (
-              <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
-                <CheckCircle className="w-8 h-8 text-green-600" />
-              </div>
-            ) : (
-              <div className="inline-flex items-center justify-center w-16 h-16 bg-primary-100 rounded-full mb-4">
-                <Mail className="w-8 h-8 text-primary-600" />
-              </div>
-            )}
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
-              {success ? 'Check Your Email' : 'Forgot Password'}
-            </h1>
-            <p className="mt-2 text-gray-600 dark:text-gray-400">
-              {success
-                ? 'We have sent a password reset link to your email'
-                : 'Enter your email to receive a password reset link'}
+  return (
+    <AuthShell
+      eyebrow="Password help"
+      title="Reset your password"
+      description="Enter the email address on your account and we will prepare the next step."
+      footer={
+        <p>
+          Remembered it?{' '}
+          <Link to="/login" className="link">
+            Back to sign in
+          </Link>
+        </p>
+      }
+    >
+      {success ? (
+        <div>
+          <div className="text-center">
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-success-soft text-success">
+              <CheckCircle2 aria-hidden="true" className="h-6 w-6" />
+            </span>
+            <h2 className="mt-4 text-xl font-semibold text-ink">Request received</h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              We processed the reset request for{' '}
+              <span className="font-semibold text-ink">{email}</span>.
             </p>
           </div>
 
-          {message && (
-            <div
-              className={`mb-4 p-3 rounded ${
-                success
-                  ? 'bg-green-100 text-green-700 border border-green-400'
-                  : 'bg-red-100 text-red-700 border border-red-400'
-              }`}
-            >
-              {message}
+          {resetToken ? (
+            <div className="mt-5 space-y-3">
+              <Alert tone="info" title="Email delivery is not configured in this build">
+                The reset token is returned directly so you can still complete the flow.
+              </Alert>
+              <Link
+                to={`/reset-password?token=${encodeURIComponent(resetToken)}`}
+                className="btn btn-primary w-full"
+              >
+                Continue to reset password
+                <ArrowRight aria-hidden="true" className="h-4 w-4" />
+              </Link>
             </div>
+          ) : (
+            <Alert tone="info" className="mt-5">
+              If an account exists for this address, a reset link will be sent when email delivery
+              is configured.
+            </Alert>
           )}
 
-          {!success && (
-            <form onSubmit={handleSubmit}>
-              <div className="mb-6">
-                <label className="label">Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="input"
-                  required
-                  placeholder="Enter your email"
-                />
-              </div>
-
-              <button type="submit" className="btn btn-primary w-full" disabled={loading}>
-                {loading ? 'Sending...' : 'Send Reset Link'}
-              </button>
-            </form>
-          )}
-
-          {success && (
-            <button
-              onClick={() => {
-                setSuccess(false);
-                setEmail('');
-                setMessage('');
-              }}
-              className="btn btn-primary w-full"
-            >
-              Send Another Link
-            </button>
-          )}
-
-          <p className="mt-4 text-center text-gray-600 dark:text-gray-400">
-            Remember your password?{' '}
-            <Link to="/login" className="text-primary-600 hover:underline">
-              Sign in
-            </Link>
-          </p>
+          <Button type="button" variant="ghost" className="mt-3 w-full" onClick={startOver}>
+            Use a different email
+          </Button>
         </div>
-      </div>
-    </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error && <Alert tone="error">{error}</Alert>}
+
+          <Input
+            label="Email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="you@example.com"
+            autoComplete="email"
+            autoFocus
+            required
+            disabled={loading}
+          />
+
+          <Button type="submit" size="lg" loading={loading} className="w-full">
+            Continue
+          </Button>
+        </form>
+      )}
+
+      <p className="mt-5 flex items-start gap-2 text-xs leading-relaxed text-muted">
+        <Mail aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+        Keep the reset link private — anyone with it can choose a new password.
+      </p>
+    </AuthShell>
   );
 };
 
