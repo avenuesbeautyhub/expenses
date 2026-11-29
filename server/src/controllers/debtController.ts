@@ -119,7 +119,7 @@ export const updateDebt = async (req: any, res: Response): Promise<void> => {
 
 export const returnDebt = async (req: any, res: Response): Promise<void> => {
   try {
-    const { returnedAmount } = req.body;
+    const { returnedAmount, date, note } = req.body;
 
     const debt = await Debt.findById(req.params.id);
 
@@ -129,7 +129,20 @@ export const returnDebt = async (req: any, res: Response): Promise<void> => {
         return;
       }
 
+      const paymentDate = date ? new Date(date) : new Date();
+      if (Number.isNaN(paymentDate.getTime())) {
+        res.status(400).json({ message: 'Invalid payment date' });
+        return;
+      }
+
       debt.returnedAmount = (debt.returnedAmount || 0) + returnedAmount;
+
+      debt.payments = debt.payments || [];
+      debt.payments.push({
+        amount: returnedAmount,
+        date: paymentDate,
+        note: note ? String(note).trim() : undefined,
+      });
 
       if (debt.returnedAmount >= debt.amount) {
         debt.status = 'returned';

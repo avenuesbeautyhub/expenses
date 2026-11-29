@@ -1,5 +1,11 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
+export interface IDebtPayment {
+  amount: number;
+  date: Date;
+  note?: string;
+}
+
 export interface IDebt extends Document {
   user: mongoose.Types.ObjectId;
   title: string;
@@ -10,10 +16,31 @@ export interface IDebt extends Document {
   dueDate?: Date;
   status: 'pending' | 'partially_returned' | 'returned';
   returnedAmount: number;
+  payments: IDebtPayment[];
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const DebtPaymentSchema: Schema = new Schema(
+  {
+    amount: {
+      type: Number,
+      required: [true, 'Payment amount is required'],
+      min: [0, 'Payment amount cannot be negative'],
+    },
+    date: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
+    note: {
+      type: String,
+      trim: true,
+    },
+  },
+  { _id: false }
+);
 
 const DebtSchema: Schema = new Schema(
   {
@@ -60,6 +87,10 @@ const DebtSchema: Schema = new Schema(
       type: Number,
       default: 0,
       min: [0, 'Returned amount cannot be negative'],
+    },
+    payments: {
+      type: [DebtPaymentSchema],
+      default: [],
     },
     notes: {
       type: String,
