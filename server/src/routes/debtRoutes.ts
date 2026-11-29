@@ -68,6 +68,8 @@ router.post(
   protect,
   [
     body('returnedAmount').isFloat({ min: 0 }).withMessage('Returned amount must be a positive number'),
+    body('date').optional().isISO8601().withMessage('Invalid payment date format'),
+    body('note').optional().trim().isLength({ max: 500 }).withMessage('Note is too long'),
   ],
   handleValidationErrors,
   returnDebt

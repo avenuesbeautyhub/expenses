@@ -35,6 +35,7 @@ export interface DebtExportRecord {
   statusLabel: string;
   returnedAmount: number;
   remainingAmount: number;
+  payments: Array<{ amount: number; date: string; note: string | null }>;
   notes: string | null;
   createdAt: string;
   updatedAt: string;
@@ -68,6 +69,11 @@ const toExportRecord = (debt: Debt): DebtExportRecord => ({
   statusLabel: DEBT_STATUS_LABELS[debt.status],
   returnedAmount: debtRepaid(debt),
   remainingAmount: debtRemaining(debt),
+  payments: (debt.payments ?? []).map((payment) => ({
+    amount: payment.amount,
+    date: payment.date,
+    note: payment.note ?? null,
+  })),
   notes: debt.notes ?? null,
   createdAt: debt.createdAt,
   updatedAt: debt.updatedAt,
@@ -223,6 +229,19 @@ export const downloadDebtPdf = async (debts: Debt[], meta: DebtPdfMeta): Promise
     debt.dueDate ? formatDate(debt.dueDate) : '—',
   ]);
 
+  const paymentRows = debts.flatMap((debt) =>
+    (debt.payments ?? []).map((payment) => [
+      debt.title,
+      debt.personName,
+      debtKind(debt) === 'borrow' ? 'Paid' : 'Received',
+      formatDate(payment.date),
+      money(payment.amount),
+      payment.note ?? '—',
+    ])
+  );
+
+  const hasPayments = paymentRows.length > 0;
+
   autoTable(doc, {
     startY: y,
     head: [['Title', 'Person', 'Kind', 'Amount', 'Repaid', 'Remaining', 'Status', 'Date', 'Due']],
@@ -251,6 +270,46 @@ export const downloadDebtPdf = async (debts: Debt[], meta: DebtPdfMeta): Promise
       doc.text('Personal expense tracker — private backup', margin, doc.internal.pageSize.getHeight() - 24);
     },
   });
+
+  if (hasPayments) {
+    let paymentsY = (doc as any).lastAutoTable.finalY + 24;
+    if (paymentsY > doc.internal.pageSize.getHeight() - 120) {
+      doc.addPage();
+      paymentsY = margin + 20;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(30, 25, 35);
+    doc.text('Repayment history', margin, paymentsY);
+    paymentsY += 8;
+
+    autoTable(doc, {
+      startY: paymentsY,
+      head: [['Debt', 'Person', 'Direction', 'Date', 'Amount', 'Note']],
+      body: paymentRows,
+      theme: 'grid',
+      headStyles: { fillColor: [106, 53, 75], textColor: 255, fontSize: 9 },
+      bodyStyles: { fontSize: 9 },
+      columnStyles: {
+        0: { cellWidth: 110 },
+        1: { cellWidth: 80 },
+        4: { halign: 'right' },
+      },
+      margin: { left: margin, right: margin, bottom: 60 },
+      didDrawPage: (data) => {
+        const pageCount = (doc as any).internal.getNumberOfPages();
+        doc.setFontSize(8);
+        doc.setTextColor(120, 110, 125);
+        doc.text(
+          `Page ${data.pageNumber} of ${pageCount}`,
+          pageWidth / 2,
+          doc.internal.pageSize.getHeight() - 24,
+          { align: 'center' }
+        );
+      },
+    });
+  }
 
   doc.save(debtPdfFilename());
 };

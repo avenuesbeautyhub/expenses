@@ -107,7 +107,8 @@ export const debtAPI = {
   getDebtById: (id: string) => api.get(`/debts/${id}`),
   createDebt: (data: any) => api.post('/debts', data),
   updateDebt: (id: string, data: any) => api.put(`/debts/${id}`, data),
-  returnDebt: (id: string, data: { returnedAmount: number }) => api.post(`/debts/${id}/return`, data),
+  returnDebt: (id: string, data: { returnedAmount: number; date?: string; note?: string }) =>
+    api.post(`/debts/${id}/return`, data),
   deleteDebt: (id: string) => api.delete(`/debts/${id}`),
 };
 

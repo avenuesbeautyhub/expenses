@@ -51,6 +51,12 @@ export interface Budget {
   updatedAt: string;
 }
 
+export interface DebtPayment {
+  amount: number;
+  date: string;
+  note?: string;
+}
+
 export interface Debt {
   _id: string;
   user: string;
@@ -62,6 +68,7 @@ export interface Debt {
   dueDate?: string;
   status: 'pending' | 'partially_returned' | 'returned';
   returnedAmount: number;
+  payments?: DebtPayment[];
   notes?: string;
   createdAt: string;
   updatedAt: string;

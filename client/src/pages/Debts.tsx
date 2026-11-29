@@ -489,6 +489,8 @@ const ReturnModal: React.FC<{
   const toast = useToast();
   const remaining = debtRemaining(debt);
   const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(todayInputValue());
+  const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [serverError, setServerError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -511,7 +513,11 @@ const ReturnModal: React.FC<{
     setSaving(true);
 
     try {
-      await debtAPI.returnDebt(debt._id, { returnedAmount: parsed });
+      await debtAPI.returnDebt(debt._id, {
+        returnedAmount: parsed,
+        date,
+        note: note.trim() || undefined,
+      });
       toast.success('Repayment recorded', `${formatCurrency(parsed, currency)} on “${debt.title}”.`);
       onSaved();
     } catch (submitError) {
@@ -566,27 +572,46 @@ const ReturnModal: React.FC<{
           </div>
         </dl>
 
-        <Input
-          label="Amount repaid now"
-          type="number"
-          min="0.01"
-          step="0.01"
-          inputMode="decimal"
-          value={amount}
-          onChange={(event) => {
-            setAmount(event.target.value);
-            if (error) setError('');
-          }}
-          placeholder="0.00"
-          error={error}
-          required
-          autoFocus
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input
+            label="Amount repaid now"
+            type="number"
+            min="0.01"
+            step="0.01"
+            inputMode="decimal"
+            value={amount}
+            onChange={(event) => {
+              setAmount(event.target.value);
+              if (error) setError('');
+            }}
+            placeholder="0.00"
+            error={error}
+            required
+            autoFocus
+            disabled={saving}
+            trailing={
+              <span className="pr-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                {currency}
+              </span>
+            }
+          />
+          <Input
+            label="Payment date"
+            type="date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+            required
+            disabled={saving}
+          />
+        </div>
+
+        <Textarea
+          label="Note"
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="Optional — e.g. cash, UPI, partial payment."
+          rows={2}
           disabled={saving}
-          trailing={
-            <span className="pr-2 text-xs font-semibold uppercase tracking-wide text-muted">
-              {currency}
-            </span>
-          }
         />
 
         <Button
@@ -685,6 +710,37 @@ const DebtDetailModal: React.FC<{
             </dd>
           </div>
         </dl>
+
+        {debt.payments && debt.payments.length > 0 && (
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">
+              Repayment history
+            </p>
+            <ul className="mt-2 divide-y divide-line rounded-xl border border-line">
+              {[...debt.payments]
+                .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                .map((payment, index) => (
+                  <li
+                    key={index}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">
+                        {formatCurrency(payment.amount, currency)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        {formatDate(payment.date)}
+                        {payment.note ? ` · ${payment.note}` : ''}
+                      </p>
+                    </div>
+                    <Badge tone={kind === 'borrow' ? 'danger' : 'success'}>
+                      {kind === 'borrow' ? 'Paid' : 'Received'}
+                    </Badge>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
 
         {debt.notes && (
           <div>
