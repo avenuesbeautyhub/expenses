@@ -81,6 +81,10 @@ export interface SavingsGoal {
   updatedAt: string;
 }
 
+export type DashboardTransaction =
+  | (Expense & { type: 'expense' })
+  | (Income & { type: 'income' });
+
 export interface DashboardData {
   totalBalance: number;
   totalIncome: number;
@@ -88,7 +92,7 @@ export interface DashboardData {
   savings: number;
   monthlySpending: number;
   categoryBreakdown: Record<string, number>;
-  recentTransactions: Array<Expense | Income & { type: 'expense' | 'income' }>;
+  recentTransactions: DashboardTransaction[];
 }
 
 export interface ReportData {
