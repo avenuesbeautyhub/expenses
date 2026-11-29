@@ -60,11 +60,23 @@ const describedBy = (id: string, error?: string, hint?: string): string | undefi
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement> &
   FieldExtras & {
     trailing?: React.ReactNode;
+    leading?: React.ReactNode;
   };
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   (
-    { label, error, hint, containerClassName, className, id, required, trailing, ...props },
+    {
+      label,
+      error,
+      hint,
+      containerClassName,
+      className,
+      id,
+      required,
+      trailing,
+      leading,
+      ...props
+    },
     ref
   ) => {
     const generatedId = useId();
@@ -74,13 +86,24 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
       <div className={containerClassName}>
         <FieldLabel htmlFor={inputId} label={label} required={required} />
         <div className="relative">
+          {leading && (
+            <span className="pointer-events-none absolute inset-y-0 left-1.5 flex items-center">
+              {leading}
+            </span>
+          )}
           <input
             ref={ref}
             id={inputId}
             required={required}
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy(inputId, error, hint)}
-            className={cn('input', trailing && 'pr-11', error && 'input-error', className)}
+            className={cn(
+              'input',
+              leading && 'pl-10',
+              trailing && 'pr-11',
+              error && 'input-error',
+              className
+            )}
             {...props}
           />
           {trailing && (

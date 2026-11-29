@@ -33,7 +33,7 @@ export const formatCurrency = (
       style: 'currency',
       currency: currencyCode,
       currencyDisplay: 'narrowSymbol',
-      minimumFractionDigits: 0,
+      minimumFractionDigits: Number.isInteger(safeAmount) ? 0 : 2,
       maximumFractionDigits: 2,
       ...options,
     }).format(safeAmount);
