@@ -1,11 +1,67 @@
 import React, { useState } from 'react';
+import {
+  KeyRound,
+  Languages,
+  LogOut,
+  Monitor,
+  Moon,
+  Save,
+  Sun,
+  User,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
 import { authAPI } from '../services/api';
 import { CURRENCIES } from '../types';
-import { User, Moon, Sun, Save, LogOut } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Button } from '../components/ui/Button';
+import { Input, Select } from '../components/ui/Field';
+import { Alert } from '../components/ui/Alert';
+import { SegmentedControl, type SegmentOption } from '../components/ui/SegmentedControl';
+import type { Theme } from '../context/ThemeContext';
+import { getErrorMessage, getInitials } from '../utils/format';
+import { cn } from '../utils/cn';
+
+const LANGUAGES = [
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'hi', label: 'Hindi' },
+] as const;
+
+const THEME_OPTIONS: SegmentOption<Theme>[] = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'system', label: 'System', icon: Monitor },
+];
+
+const SettingsSection: React.FC<{
+  title: string;
+  description?: string;
+  icon: React.ElementType;
+  children: React.ReactNode;
+}> = ({ title, description, icon: Icon, children }) => (
+  <section className="card p-5 sm:p-6">
+    <div className="flex items-start gap-3">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
+        <Icon aria-hidden="true" className="h-5 w-5" />
+      </span>
+      <div className="min-w-0">
+        <h2 className="text-base font-semibold text-ink">{title}</h2>
+        {description && <p className="mt-0.5 text-xs text-muted">{description}</p>}
+      </div>
+    </div>
+    <div className="mt-5">{children}</div>
+  </section>
+);
 
 const Settings: React.FC = () => {
   const { user, updateUser, logout } = useAuth();
+  const { theme, setTheme } = useTheme();
+  const toast = useToast();
+
   const [formData, setFormData] = useState({
     name: user?.name || '',
     currency: user?.currency || 'USD',
@@ -16,197 +72,286 @@ const Settings: React.FC = () => {
     newPassword: '',
     confirmPassword: '',
   });
-  const [message, setMessage] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
 
-  const handleProfileUpdate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setMessage('');
+  const updateProfileField = (key: keyof typeof formData, value: string) => {
+    setFormData((current) => ({ ...current, [key]: value }));
+    if (profileError) setProfileError('');
+  };
+
+  const handleProfileUpdate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setProfileError('');
+
+    if (!formData.name.trim()) {
+      setProfileError('Enter your name.');
+      return;
+    }
+
+    setProfileSaving(true);
+
     try {
-      const response = await authAPI.updateProfile(formData);
+      const response = await authAPI.updateProfile({
+        name: formData.name.trim(),
+        currency: formData.currency,
+        language: formData.language,
+      });
       updateUser(response.data);
-      setMessage('Profile updated successfully!');
-    } catch (error: any) {
-      setMessage(error.response?.data?.message || 'Failed to update profile');
+      toast.success('Profile saved', 'Your preferences were updated.');
+    } catch (error) {
+      setProfileError(getErrorMessage(error, 'Unable to update your profile.'));
     } finally {
-      setLoading(false);
+      setProfileSaving(false);
     }
   };
 
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (passwordData.newPassword !== passwordData.confirmPassword) {
-      setMessage('Passwords do not match');
-      return;
+  const updatePasswordField = (key: keyof typeof passwordData, value: string) => {
+    setPasswordData((current) => ({ ...current, [key]: value }));
+    if (passwordErrors[key]) {
+      setPasswordErrors((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
     }
-    setLoading(true);
-    setMessage('');
+    if (passwordError) setPasswordError('');
+  };
+
+  const handlePasswordChange = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPasswordError('');
+
+    const next: Record<string, string> = {};
+    if (!passwordData.currentPassword) next.currentPassword = 'Enter your current password.';
+    if (passwordData.newPassword.length < 6) {
+      next.newPassword = 'Use at least 6 characters.';
+    }
+    if (passwordData.newPassword !== passwordData.confirmPassword) {
+      next.confirmPassword = 'Passwords do not match.';
+    }
+
+    setPasswordErrors(next);
+    if (Object.keys(next).length > 0) return;
+
+    setPasswordSaving(true);
+
     try {
       await authAPI.changePassword({
         currentPassword: passwordData.currentPassword,
         newPassword: passwordData.newPassword,
       });
-      setMessage('Password changed successfully!');
+      toast.success('Password changed', 'Your password was updated successfully.');
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    } catch (error: any) {
-      setMessage(error.response?.data?.message || 'Failed to change password');
+    } catch (error) {
+      setPasswordError(getErrorMessage(error, 'Unable to change your password.'));
     } finally {
-      setLoading(false);
+      setPasswordSaving(false);
     }
   };
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Settings</h1>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Account"
+        title="Settings"
+        description="Manage your profile, security and appearance preferences."
+      />
 
-      {message && (
-        <div
-          className={`p-3 rounded ${
-            message.includes('success')
-              ? 'bg-green-100 text-green-700 border border-green-400'
-              : 'bg-red-100 text-red-700 border border-red-400'
-          }`}
-        >
-          {message}
-        </div>
-      )}
+      <div className="grid gap-5 xl:grid-cols-[1.4fr_1fr]">
+        <div className="space-y-5">
+          <SettingsSection
+            title="Profile"
+            description="Your name and regional preferences."
+            icon={User}
+          >
+            <div className="mb-5 flex items-center gap-3">
+              <span className="grid h-12 w-12 place-items-center rounded-full bg-primary-soft text-base font-bold text-primary-strong">
+                {getInitials(user?.name || user?.email || '?')}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink">
+                  {user?.name || 'Your account'}
+                </p>
+                <p className="truncate text-xs text-muted">{user?.email}</p>
+              </div>
+            </div>
 
-      <div className="card">
-        <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white flex items-center gap-2">
-          <User size={24} />
-          Profile Settings
-        </h2>
-        <form onSubmit={handleProfileUpdate}>
-          <div className="space-y-4">
-            <div>
-              <label className="label">Name</label>
-              <input
-                type="text"
+            {profileError && (
+              <Alert tone="error" className="mb-4">
+                {profileError}
+              </Alert>
+            )}
+
+            <form onSubmit={handleProfileUpdate} className="space-y-4">
+              <Input
+                label="Name"
                 value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="input"
+                onChange={(event) => updateProfileField('name', event.target.value)}
+                placeholder="Your name"
                 required
+                disabled={profileSaving}
+                autoComplete="name"
               />
-            </div>
-            <div>
-              <label className="label">Email</label>
-              <input
-                type="email"
-                value={user?.email || ''}
-                className="input"
-                disabled
-              />
-              <p className="text-sm text-gray-500 mt-1">Email cannot be changed</p>
-            </div>
-            <div>
-              <label className="label">Currency</label>
-              <select
-                value={formData.currency}
-                onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
-                className="input"
-              >
-                {CURRENCIES.map((currency) => (
-                  <option key={currency.code} value={currency.code}>
-                    {currency.symbol} {currency.name} ({currency.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label">Language</label>
-              <select
-                value={formData.language}
-                onChange={(e) => setFormData({ ...formData, language: e.target.value })}
-                className="input"
-              >
-                <option value="en">English</option>
-                <option value="es">Spanish</option>
-                <option value="fr">French</option>
-                <option value="de">German</option>
-                <option value="hi">Hindi</option>
-              </select>
-            </div>
-          </div>
-          <button type="submit" className="btn btn-primary mt-6 flex items-center gap-2" disabled={loading}>
-            <Save size={20} />
-            {loading ? 'Saving...' : 'Save Changes'}
-          </button>
-        </form>
-      </div>
 
-      <div className="card">
-        <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Change Password</h2>
-        <form onSubmit={handlePasswordChange}>
-          <div className="space-y-4">
-            <div>
-              <label className="label">Current Password</label>
-              <input
+              <Input label="Email" value={user?.email || ''} disabled readOnly />
+              <p className="-mt-2 text-xs text-muted">Email cannot be changed.</p>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Select
+                  label="Currency"
+                  value={formData.currency}
+                  onChange={(event) => updateProfileField('currency', event.target.value)}
+                  disabled={profileSaving}
+                >
+                  {CURRENCIES.map((currency) => (
+                    <option key={currency.code} value={currency.code}>
+                      {currency.symbol} {currency.name} ({currency.code})
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  label="Language"
+                  value={formData.language}
+                  onChange={(event) => updateProfileField('language', event.target.value)}
+                  disabled={profileSaving}
+                >
+                  {LANGUAGES.map((language) => (
+                    <option key={language.value} value={language.value}>
+                      {language.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <Button type="submit" loading={profileSaving}>
+                  <Save aria-hidden="true" className="h-4 w-4" />
+                  Save changes
+                </Button>
+              </div>
+            </form>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Password"
+            description="Use at least 6 characters for your new password."
+            icon={KeyRound}
+          >
+            {passwordError && (
+              <Alert tone="error" className="mb-4">
+                {passwordError}
+              </Alert>
+            )}
+
+            <form onSubmit={handlePasswordChange} className="space-y-4">
+              <Input
+                label="Current password"
                 type="password"
                 value={passwordData.currentPassword}
-                onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
-                className="input"
+                onChange={(event) => updatePasswordField('currentPassword', event.target.value)}
+                error={passwordErrors.currentPassword}
                 required
+                disabled={passwordSaving}
+                autoComplete="current-password"
               />
-            </div>
-            <div>
-              <label className="label">New Password</label>
-              <input
-                type="password"
-                value={passwordData.newPassword}
-                onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-                className="input"
-                required
-                minLength={6}
-              />
-            </div>
-            <div>
-              <label className="label">Confirm New Password</label>
-              <input
-                type="password"
-                value={passwordData.confirmPassword}
-                onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
-                className="input"
-                required
-                minLength={6}
-              />
-            </div>
-          </div>
-          <button type="submit" className="btn btn-primary mt-6" disabled={loading}>
-            {loading ? 'Changing...' : 'Change Password'}
-          </button>
-        </form>
-      </div>
 
-      <div className="card">
-        <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Appearance</h2>
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => document.documentElement.classList.remove('dark')}
-            className="btn btn-secondary flex items-center gap-2"
-          >
-            <Sun size={20} />
-            Light Mode
-          </button>
-          <button
-            onClick={() => document.documentElement.classList.add('dark')}
-            className="btn btn-secondary flex items-center gap-2"
-          >
-            <Moon size={20} />
-            Dark Mode
-          </button>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Input
+                  label="New password"
+                  type="password"
+                  value={passwordData.newPassword}
+                  onChange={(event) => updatePasswordField('newPassword', event.target.value)}
+                  error={passwordErrors.newPassword}
+                  hint="Minimum 6 characters"
+                  required
+                  disabled={passwordSaving}
+                  autoComplete="new-password"
+                />
+                <Input
+                  label="Confirm new password"
+                  type="password"
+                  value={passwordData.confirmPassword}
+                  onChange={(event) => updatePasswordField('confirmPassword', event.target.value)}
+                  error={passwordErrors.confirmPassword}
+                  required
+                  disabled={passwordSaving}
+                  autoComplete="new-password"
+                />
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <Button type="submit" loading={passwordSaving}>
+                  Change password
+                </Button>
+              </div>
+            </form>
+          </SettingsSection>
         </div>
-      </div>
 
-      <div className="card">
-        <h2 className="text-xl font-semibold mb-4 text-gray-900 dark:text-white">Danger Zone</h2>
-        <button
-          onClick={logout}
-          className="btn btn-danger flex items-center gap-2"
-        >
-          <LogOut size={20} />
-          Logout
-        </button>
+        <div className="space-y-5">
+          <SettingsSection
+            title="Appearance"
+            description="Choose how the app looks on this device."
+            icon={Moon}
+          >
+            <SegmentedControl
+              ariaLabel="Theme"
+              options={THEME_OPTIONS}
+              value={theme}
+              onChange={setTheme}
+            />
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              {theme === 'system'
+                ? 'Following your device’s light/dark preference.'
+                : `Using the ${theme} theme.`}{' '}
+              Your choice is saved on this device.
+            </p>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Regional"
+            description="Formats used for currency and language across the app."
+            icon={Languages}
+          >
+            <dl className="divide-y divide-line">
+              <div className="flex items-center justify-between py-2.5">
+                <dt className="text-sm text-muted">Currency</dt>
+                <dd className="text-sm font-semibold text-ink">
+                  {CURRENCIES.find((c) => c.code === formData.currency)?.name ?? formData.currency}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <dt className="text-sm text-muted">Language</dt>
+                <dd className="text-sm font-semibold text-ink">
+                  {LANGUAGES.find((l) => l.value === formData.language)?.label ?? formData.language}
+                </dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              These are saved with your profile — update them in the Profile section above.
+            </p>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Session"
+            description="Sign out of this device."
+            icon={LogOut}
+          >
+            <Button
+              variant="outline"
+              onClick={logout}
+              className={cn('text-danger hover:bg-danger-soft hover:text-danger')}
+            >
+              <LogOut aria-hidden="true" className="h-4 w-4" />
+              Log out
+            </Button>
+          </SettingsSection>
+        </div>
       </div>
     </div>
   );
